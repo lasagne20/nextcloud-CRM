@@ -146,6 +146,12 @@ style('crm', 'properties-style');
     </button>
     <span id="crm-sync-save-status" style="margin-left: 10px;"></span>
 
+    <div style="margin-top: 10px;">
+        <button type="button" id="crm-export-config" class="button">📤 Exporter la configuration</button>
+        <button type="button" id="crm-import-config" class="button">📥 Importer une configuration</button>
+        <input type="file" id="crm-import-config-file" accept="application/json,.json" style="display: none;" />
+    </div>
+
     <!-- Données utilisateurs pour JavaScript -->
     <script>
         window.crmUsers = <?php echo json_encode($_['users'] ?? []); ?>;

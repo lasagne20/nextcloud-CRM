@@ -59,6 +59,18 @@ return [
     ],
 
     [
+        'name' => 'settings#exportConfig',
+        'url'  => '/settings/export',
+        'verb' => 'GET'
+    ],
+
+    [
+        'name' => 'settings#importConfig',
+        'url'  => '/settings/import',
+        'verb' => 'POST'
+    ],
+
+    [
         'name' => 'settings#saveAnimationConfigs',
         'url'  => '/settings/saveAnimationConfigs',
         'verb' => 'POST'

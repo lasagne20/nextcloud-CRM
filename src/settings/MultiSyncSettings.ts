@@ -101,6 +101,127 @@ export class MultiSyncSettingsManager {
 
         // Bouton de sauvegarde manuel
         document.getElementById('crm-save-sync-settings')?.addEventListener('click', () => this.saveSyncSettings());
+
+        // Export / import de la configuration complète
+        document.getElementById('crm-export-config')?.addEventListener('click', () => this.exportConfig());
+        document.getElementById('crm-import-config')?.addEventListener('click', () => {
+            (document.getElementById('crm-import-config-file') as HTMLInputElement | null)?.click();
+        });
+        document.getElementById('crm-import-config-file')?.addEventListener('change', (event) => {
+            this.handleImportFile(event);
+        });
+    }
+
+    /**
+     * Télécharge un export JSON de la configuration serveur. Le fichier est
+     * généré côté navigateur depuis la réponse de l'API (pas de innerHTML).
+     */
+    private async exportConfig(): Promise<void> {
+        const exportBtn = document.getElementById('crm-export-config') as HTMLButtonElement | null;
+        try {
+            if (exportBtn) {
+                exportBtn.disabled = true;
+            }
+            this.showFeedback('📤 Export en cours...', 'info');
+
+            const url = (window as any).OC.generateUrl('/apps/crm/settings/export');
+            const response = await fetch(url, {
+                method: 'GET',
+                headers: {
+                    'requesttoken': (window as any).OC.requestToken
+                }
+            });
+            if (!response.ok) {
+                throw new Error(`Erreur HTTP: ${response.status}`);
+            }
+
+            const payload = await response.json();
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const objectUrl = URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            link.href = objectUrl;
+            const date = new Date().toISOString().slice(0, 10);
+            link.download = `crm-config-${date}.json`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(objectUrl);
+
+            this.showFeedback('✅ Configuration exportée', 'success');
+        } catch (error) {
+            console.error('Erreur export:', error);
+            this.showFeedback('❌ Erreur lors de l\'export', 'error');
+        } finally {
+            if (exportBtn) {
+                exportBtn.disabled = false;
+            }
+        }
+    }
+
+    /** Lit le fichier choisi et l'envoie à l'API d'import */
+    private async handleImportFile(event: Event): Promise<void> {
+        const input = event.target as HTMLInputElement;
+        const file = input?.files?.[0];
+        if (!file) {
+            return;
+        }
+
+        const importBtn = document.getElementById('crm-import-config') as HTMLButtonElement | null;
+        try {
+            if (importBtn) {
+                importBtn.disabled = true;
+            }
+            this.showFeedback('⏳ Import en cours...', 'info');
+
+            const content = await file.text();
+            let payload: unknown;
+            try {
+                payload = JSON.parse(content);
+            } catch (e) {
+                this.showFeedback('❌ Fichier JSON invalide', 'error');
+                return;
+            }
+
+            const url = (window as any).OC.generateUrl('/apps/crm/settings/import');
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'requesttoken': (window as any).OC.requestToken
+                },
+                body: JSON.stringify(payload)
+            });
+            if (!response.ok) {
+                throw new Error(`Erreur HTTP: ${response.status}`);
+            }
+
+            const result = await response.json();
+            // Le backend renvoie la liste des clés inconnues ignorées
+            const ignoredCount = Array.isArray(result.ignored) ? result.ignored.length : 0;
+            const ignoredPart = ignoredCount > 0 ? `, ${ignoredCount} clé(s) inconnue(s) ignorée(s)` : '';
+            this.showFeedback(`✅ ${result.imported} réglage(s) importé(s)${ignoredPart} — rechargement...`, 'success');
+
+            // Les valeurs importées ne sont pas dans le DOM courant : recharger
+            // pour que l'interface reflète l'état serveur.
+            setTimeout(() => this.reloadPage(), 1500);
+        } catch (error) {
+            console.error('Erreur import:', error);
+            this.showFeedback('❌ Erreur lors de l\'import', 'error');
+        } finally {
+            if (importBtn) {
+                importBtn.disabled = false;
+            }
+            // Permet de re-sélectionner le même fichier ensuite
+            if (input) {
+                input.value = '';
+            }
+        }
+    }
+
+    /** Isolée pour être stubbable dans les tests (location.reload n'existe pas en jsdom) */
+    protected reloadPage(): void {
+        window.location.reload();
     }
 
     private setupAutoSave(): void {

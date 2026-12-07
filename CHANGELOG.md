@@ -8,10 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Admin settings: **Import / Export** buttons for the app configuration.
+  - `GET /apps/crm/settings/export` returns a JSON file
+    (`crm-config-<date>.json`) with every user-configurable key (sync
+    settings, configs, paths, animations); technical keys
+    (`enabled`, `installed_version`, `types`) are never exported.
+  - `POST /apps/crm/settings/import` re-applies such a file: only known
+    scalar keys are persisted, unknown keys are ignored and reported
+    (`{"status":"ok","imported":N,"ignored":[...]}`), invalid payloads
+    return 400. The page reloads after a successful import.
+  - The exported format is also compatible with `occ config:list` /
+    `occ config:import`.
 
 ### Changed
 
 ### Fixed
+- `SettingsController::getJsonBody()` / `saveAnimationConfigs()` called
+  `OC\AppFramework\Http\Request::getContent()`, which is **protected** on
+  Nextcloud >= 32 (`method_exists()` detects it but the call is a fatal
+  scope error): every JSON-body save (`settings/sync`,
+  `settings/saveAnimationConfigs`) and the new import returned HTTP 500.
+  The raw body is now read from `php://input`.
 
 ## [0.1.6] - 2026-12-07
 

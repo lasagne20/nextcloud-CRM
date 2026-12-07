@@ -70,6 +70,9 @@ function setupDOM(opts: {
 			<button type="button" id="add-contact-config">Ajouter contact</button>
 			<button type="button" id="add-calendar-config">Ajouter calendrier</button>
 			<button type="button" id="crm-save-sync-settings">💾 Sauvegarder</button>
+			<button type="button" id="crm-export-config">📤 Exporter</button>
+			<button type="button" id="crm-import-config">📥 Importer</button>
+			<input type="file" id="crm-import-config-file" accept="application/json,.json" style="display: none;" />
 			<span id="crm-sync-save-status"></span>
 		</div>
 	`;
@@ -462,6 +465,191 @@ describe('MultiSyncSettingsManager', () => {
 
 			expect(document.getElementById('crm-sync-save-status')!.textContent)
 				.toBe('✅ Configuration sauvegardée !');
+		});
+	});
+
+	// ── Export / Import ─────────────────────────────────────────────────────
+
+	describe('Export / Import', () => {
+		/** Stub jsdom (absent) : URL.createObjectURL / revokeObjectURL */
+		function stubObjectURL(): { createObjectURL: jest.Mock; revokeObjectURL: jest.Mock } {
+			const createObjectURL = jest.fn(() => 'blob:mocked-url');
+			const revokeObjectURL = jest.fn();
+			(URL as any).createObjectURL = createObjectURL;
+			(URL as any).revokeObjectURL = revokeObjectURL;
+			return { createObjectURL, revokeObjectURL };
+		}
+
+		/** Faux fichier JSON : jsdom n'implémente pas File.text() */
+		function fakeFile(content: string): File {
+			return { text: () => Promise.resolve(content) } as unknown as File;
+		}
+
+		function setInputFile(file: File): void {
+			const input = document.getElementById('crm-import-config-file') as HTMLInputElement;
+			Object.defineProperty(input, 'files', { value: [file], configurable: true });
+		}
+
+		test('export : GET /apps/crm/settings/export et téléchargement crm-config-<date>.json', async () => {
+			setupDOM({ contactConfigs: [] });
+			const { createObjectURL, revokeObjectURL } = stubObjectURL();
+			// Évite la "navigation" jsdom sur link.click()
+			const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+			(global.fetch as jest.Mock).mockResolvedValue({
+				ok: true,
+				json: async () => ({ app: 'crm', version: '0.1.6', exported_at: 'now', config: { config_path: '/x' } }),
+			});
+
+			getManager();
+			(document.getElementById('crm-export-config') as HTMLButtonElement).click();
+			await flushAsync();
+
+			expect(global.fetch).toHaveBeenCalledTimes(1);
+			const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+			expect(url).toBe('/apps/crm/settings/export');
+			expect(options.method).toBe('GET');
+			expect(options.headers['requesttoken']).toBe('test-token');
+
+			expect(createObjectURL).toHaveBeenCalledTimes(1);
+			expect(revokeObjectURL).toHaveBeenCalledWith('blob:mocked-url');
+			expect(clickSpy).toHaveBeenCalledTimes(1);
+			const link = clickSpy.mock.instances[0] as HTMLAnchorElement;
+			expect(link.download).toMatch(/^crm-config-\d{4}-\d{2}-\d{2}\.json$/);
+			expect(document.getElementById('crm-sync-save-status')!.textContent)
+				.toBe('✅ Configuration exportée');
+		});
+
+		test('export : erreur HTTP → message d\'erreur, pas de téléchargement', async () => {
+			setupDOM({ contactConfigs: [] });
+			stubObjectURL();
+			const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+			(global.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+
+			getManager();
+			(document.getElementById('crm-export-config') as HTMLButtonElement).click();
+			await flushAsync();
+
+			expect(clickSpy).not.toHaveBeenCalled();
+			expect(document.getElementById('crm-sync-save-status')!.textContent)
+				.toContain('Erreur');
+		});
+
+		test('import : POST /apps/crm/settings/import avec le JSON du fichier puis rechargement', async () => {
+			jest.useFakeTimers();
+			setupDOM({ contactConfigs: [] });
+			const payload = {
+				app: 'crm',
+				version: '0.1.6',
+				config: { config_path: '/imported', sync_contacts_global_class: 'Personne' },
+			};
+
+			(global.fetch as jest.Mock).mockResolvedValue({
+				ok: true,
+				json: async () => ({ status: 'ok', imported: 2, ignored: [] }),
+			});
+
+			const mgr = getManager();
+			const reloadSpy = jest.spyOn(mgr as any, 'reloadPage');
+
+			setInputFile(fakeFile(JSON.stringify(payload)));
+			(document.getElementById('crm-import-config-file') as HTMLInputElement)
+				.dispatchEvent(new Event('change'));
+			await flushAsync();
+
+			expect(global.fetch).toHaveBeenCalledTimes(1);
+			const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+			expect(url).toBe('/apps/crm/settings/import');
+			expect(options.method).toBe('POST');
+			expect(options.headers['requesttoken']).toBe('test-token');
+			expect(options.headers['Content-Type']).toBe('application/json');
+			expect(JSON.parse(options.body)).toEqual(payload);
+
+			const status = document.getElementById('crm-sync-save-status')!;
+			expect(status.textContent).toContain('2 réglage(s) importé(s)');
+			expect(status.textContent).not.toContain('ignorée');
+
+			// Le rechargement est différé pour laisser le message s'afficher
+			expect(reloadSpy).not.toHaveBeenCalled();
+			jest.advanceTimersByTime(1600);
+			expect(reloadSpy).toHaveBeenCalledTimes(1);
+		});
+
+		test('import : les clés inconnues ignorées sont signalées', async () => {
+			jest.useFakeTimers();
+			setupDOM({ contactConfigs: [] });
+
+			(global.fetch as jest.Mock).mockResolvedValue({
+				ok: true,
+				json: async () => ({ status: 'ok', imported: 1, ignored: ['unknown_key'] }),
+			});
+
+			const mgr = getManager();
+			jest.spyOn(mgr as any, 'reloadPage');
+
+			setInputFile(fakeFile(JSON.stringify({ config: { config_path: '/x', unknown_key: 'y' } })));
+			(document.getElementById('crm-import-config-file') as HTMLInputElement)
+				.dispatchEvent(new Event('change'));
+			await flushAsync();
+
+			expect(document.getElementById('crm-sync-save-status')!.textContent)
+				.toContain('1 clé(s) inconnue(s) ignorée(s)');
+		});
+
+		test('import : fichier JSON invalide → erreur, aucune requête', async () => {
+			setupDOM({ contactConfigs: [] });
+			getManager();
+
+			setInputFile(fakeFile('ceci n’est pas du JSON'));
+			(document.getElementById('crm-import-config-file') as HTMLInputElement)
+				.dispatchEvent(new Event('change'));
+			await flushAsync();
+
+			expect(global.fetch).not.toHaveBeenCalled();
+			expect(document.getElementById('crm-sync-save-status')!.textContent)
+				.toContain('Fichier JSON invalide');
+		});
+
+		test('import : erreur HTTP → message d\'erreur, pas de rechargement', async () => {
+			jest.useFakeTimers();
+			setupDOM({ contactConfigs: [] });
+
+			(global.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 400, json: async () => ({}) });
+
+			const mgr = getManager();
+			const reloadSpy = jest.spyOn(mgr as any, 'reloadPage');
+
+			setInputFile(fakeFile(JSON.stringify({ config: { config_path: '/x' } })));
+			(document.getElementById('crm-import-config-file') as HTMLInputElement)
+				.dispatchEvent(new Event('change'));
+			await flushAsync();
+			jest.advanceTimersByTime(2000);
+
+			expect(reloadSpy).not.toHaveBeenCalled();
+			expect(document.getElementById('crm-sync-save-status')!.textContent)
+				.toContain('Erreur');
+		});
+
+		test('import : le champ file est réinitialisé (même fichier re-sélectionnable)', async () => {
+			setupDOM({ contactConfigs: [] });
+
+			(global.fetch as jest.Mock).mockResolvedValue({
+				ok: true,
+				json: async () => ({ status: 'ok', imported: 1, ignored: [] }),
+			});
+
+			const mgr = getManager();
+			jest.spyOn(mgr as any, 'reloadPage').mockImplementation(() => {});
+
+			const input = document.getElementById('crm-import-config-file') as HTMLInputElement;
+			setInputFile(fakeFile(JSON.stringify({ config: { config_path: '/x' } })));
+			input.dispatchEvent(new Event('change'));
+			await flushAsync();
+
+			// jsdom ne permet pas de lire input.value après un vrai pick :
+			// on vérifie que la propriété est bien remise à zéro par le code.
+			expect(input.value).toBe('');
 		});
 	});
 

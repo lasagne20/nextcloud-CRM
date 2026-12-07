@@ -10,6 +10,29 @@ use OCP\IRequest;
 class SettingsController extends Controller {
     private IConfig $config;
 
+    /**
+     * Clés de configuration exportables/importables. Les clés techniques
+     * (enabled, installed_version, types...) en sont exclues : elles sont
+     * gérées par le serveur Nextcloud et ne doivent jamais être écrasées.
+     */
+    private const EXPORTABLE_KEYS = [
+        'config',
+        'config_path',
+        'vault_path',
+        'sync_contacts_global_enabled',
+        'sync_contacts_global_class',
+        'sync_contacts_global_mapping',
+        'sync_contacts_global_filter',
+        'sync_contacts_configs',
+        'sync_calendar_global_enabled',
+        'sync_calendar_global_class',
+        'sync_calendar_global_mapping',
+        'sync_calendar_global_filter',
+        'sync_calendar_array_properties',
+        'sync_calendar_configs',
+        'animation_configs',
+    ];
+
     public function __construct(string $appName, IRequest $request, IConfig $config) {
         parent::__construct($appName, $request);
         $this->config = $config;
@@ -147,18 +170,80 @@ class SettingsController extends Controller {
     /**
      * Lit le body brut de la requête.
      *
-     * OCP\IRequest n'expose pas getContent() : cette méthode n'existe que sur
-     * l'implémentation concrète du serveur (OC\AppFramework\Http\Request).
-     * En production on l'utilise si disponible, sinon on relit php://input.
+     * OCP\IRequest n'expose pas getContent(), et sur Nextcloud >= 32 la
+     * méthode de l'implémentation concrète (OC\AppFramework\Http\Request)
+     * est protégée : method_exists() la détecte mais l'appel est une Erreur
+     * fatale hors de sa portée. php://input est la voie fiable.
      * Elle est protégée pour rester stubbable en test unitaire.
      */
     protected function getJsonBody(): ?string {
-        if (method_exists($this->request, 'getContent')) {
-            $content = $this->request->getContent();
-            return is_string($content) && $content !== '' ? $content : null;
-        }
         $raw = file_get_contents('php://input');
         return is_string($raw) && $raw !== '' ? $raw : null;
+    }
+
+    /**
+     * Exporte la configuration de l'app (réglages uniquement) au format JSON,
+     * réimportable via importConfig() ou `occ config:import`.
+     *
+     * @AdminRequired
+     * @NoCSRFRequired
+     */
+    public function exportConfig(): DataResponse {
+        $config = [];
+        foreach (self::EXPORTABLE_KEYS as $key) {
+            $value = $this->config->getAppValue($this->appName, $key);
+            if ($value !== '') {
+                $config[$key] = $value;
+            }
+        }
+
+        return new DataResponse([
+            'app' => $this->appName,
+            'version' => $this->config->getAppValue($this->appName, 'installed_version', ''),
+            'exported_at' => date('c'),
+            'config' => $config,
+        ]);
+    }
+
+    /**
+     * Importe une configuration préalablement exportée (format de
+     * exportConfig()). Seules les clés connues et les valeurs scalaires sont
+     * acceptées ; les clés inconnues sont ignorées et signalées.
+     *
+     * @AdminRequired
+     * @CSRFCheck
+     */
+    public function importConfig(): DataResponse {
+        try {
+            $jsonBody = $this->getJsonBody();
+            $payload = $jsonBody !== null ? json_decode($jsonBody, true) : null;
+
+            if (!is_array($payload) || !isset($payload['config']) || !is_array($payload['config'])) {
+                return new DataResponse(['error' => 'Format invalide : objet "config" manquant'], 400);
+            }
+
+            $imported = 0;
+            $ignored = [];
+            foreach ($payload['config'] as $key => $value) {
+                if (!in_array($key, self::EXPORTABLE_KEYS, true)) {
+                    $ignored[] = $key;
+                    continue;
+                }
+                if (!is_string($value) && !is_bool($value) && !is_numeric($value)) {
+                    return new DataResponse(['error' => 'Valeur invalide pour la clé ' . $key], 400);
+                }
+                $this->config->setAppValue($this->appName, $key, (string)$value);
+                $imported++;
+            }
+
+            return new DataResponse([
+                'status' => 'ok',
+                'imported' => $imported,
+                'ignored' => $ignored,
+            ]);
+        } catch (\Exception $e) {
+            return new DataResponse(['error' => $e->getMessage()], 500);
+        }
     }
 
     /**
@@ -167,8 +252,9 @@ class SettingsController extends Controller {
      */
     public function saveAnimationConfigs(): DataResponse {
         try {
-            // Lire le JSON depuis le body de la requête via IRequest
-            $jsonBody = $this->request->getContent();
+            // Lire le JSON depuis le body de la requête (php://input : le
+            // getContent() de OC\Request est protégé, l'appel est fatal)
+            $jsonBody = $this->getJsonBody();
             $params = json_decode($jsonBody, true);
             
             if ($params === null) {

@@ -276,6 +276,119 @@ class SettingsControllerTest extends TestCase
         $this->assertSame('["cfg"]', $persisted['sync_contacts_configs']);
     }
 
+    public function testExportConfigReturnsOnlyExportableKeys(): void
+    {
+        // Les valeurs servies par getAppValue pour les clés exportables
+        $values = [
+            'config' => '{"theme":"dark"}',
+            'config_path' => '/apps/crm/config',
+            'vault_path' => 'vault',
+            'sync_contacts_global_class' => 'Personne',
+            'sync_contacts_configs' => '[{"id":"contact_1"}]',
+            'sync_calendar_array_properties' => '{"events":{"class":"Action"}}',
+            'animation_configs' => '[]',
+        ];
+
+        $this->config->method('getAppValue')
+            ->willReturnCallback(function (string $app, string $key, string $default = '') use ($values) {
+                $this->assertEquals('crm', $app);
+                if ($key === 'installed_version') {
+                    return '0.1.6';
+                }
+                // Clé exportable sans valeur : '' → omise de l'export
+                return $values[$key] ?? '';
+            });
+
+        $result = $this->controller->exportConfig();
+
+        $this->assertInstanceOf(DataResponse::class, $result);
+        $this->assertEquals(200, $result->getStatus());
+
+        $data = $result->getData();
+        $this->assertEquals('crm', $data['app']);
+        $this->assertEquals('0.1.6', $data['version']);
+        $this->assertArrayHasKey('exported_at', $data);
+
+        $config = $data['config'];
+        $this->assertSame($values['config'], $config['config']);
+        $this->assertSame($values['config_path'], $config['config_path']);
+        $this->assertSame($values['sync_contacts_configs'], $config['sync_contacts_configs']);
+        // Clés techniques jamais exportées, même si le serveur les possède
+        $this->assertArrayNotHasKey('enabled', $config);
+        $this->assertArrayNotHasKey('installed_version', $config);
+        $this->assertArrayNotHasKey('types', $config);
+        // Clés exportables sans valeur : omises
+        $this->assertArrayNotHasKey('sync_contacts_global_filter', $config);
+    }
+
+    public function testImportConfigPersistsKnownKeysAndIgnoresUnknown(): void
+    {
+        $body = json_encode([
+            'app' => 'crm',
+            'version' => '0.1.6',
+            'config' => [
+                'config_path' => '/imported/path',
+                'sync_contacts_global_class' => 'Personne',
+                'unknown_key' => 'whatever',
+                'another_unknown' => 'x',
+            ],
+        ]);
+
+        $controller = $this->makeControllerWithJsonBody($body);
+
+        $persisted = [];
+        $this->config->method('setAppValue')
+            ->willReturnCallback(function (string $app, string $key, string $value) use (&$persisted) {
+                $this->assertEquals('crm', $app);
+                $persisted[$key] = $value;
+            });
+
+        $result = $controller->importConfig();
+
+        $this->assertInstanceOf(DataResponse::class, $result);
+        $this->assertEquals(200, $result->getStatus());
+
+        $data = $result->getData();
+        $this->assertEquals('ok', $data['status']);
+        $this->assertSame(2, $data['imported']);
+        $this->assertEquals(['unknown_key', 'another_unknown'], $data['ignored']);
+
+        $this->assertSame('/imported/path', $persisted['config_path']);
+        $this->assertSame('Personne', $persisted['sync_contacts_global_class']);
+        $this->assertArrayNotHasKey('unknown_key', $persisted);
+    }
+
+    public function testImportConfigRejectsMissingConfigObject(): void
+    {
+        $controller = $this->makeControllerWithJsonBody(json_encode(['foo' => 'bar']));
+
+        $this->config->expects($this->never())->method('setAppValue');
+
+        $result = $controller->importConfig();
+
+        $this->assertInstanceOf(DataResponse::class, $result);
+        $this->assertEquals(400, $result->getStatus());
+        $this->assertArrayHasKey('error', $result->getData());
+    }
+
+    public function testImportConfigRejectsNonScalarValue(): void
+    {
+        $body = json_encode([
+            'config' => [
+                'sync_contacts_global_class' => ['not', 'a', 'scalar'],
+            ],
+        ]);
+        $controller = $this->makeControllerWithJsonBody($body);
+
+        $this->config->expects($this->never())->method('setAppValue');
+
+        $result = $controller->importConfig();
+
+        $this->assertInstanceOf(DataResponse::class, $result);
+        $this->assertEquals(400, $result->getStatus());
+        $this->assertArrayHasKey('error', $result->getData());
+    }
+
     /**
      * Contrôleur avec un body JSON injecté, car OCP\IRequest n'expose pas
      * getContent() (méthode de l'implémentation concrète du serveur).

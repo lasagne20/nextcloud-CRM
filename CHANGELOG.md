@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 ### Fixed
+- Calendar sync: events could **duplicate or overwrite each other**.
+  - The dedup URI is now derived from the file's stable frontmatter `id`
+    (new `{id}` placeholder, default `id_format` = `{id}_{index}`):
+    renaming a file no longer leaves stale duplicates, and two files
+    with the same class never overwrite each other's events anymore.
+  - Events from a previous sync that are no longer generated (item
+    removed from the array, `id_format` changed, file deleted, class or
+    filter no longer matching) are now automatically deleted instead of
+    remaining as orphans.
+  - The sync keeps an index of created events (`sync_calendar_event_index`)
+    and listens to `NodeDeletedEvent` / `NodeRenamedEvent`.
 - `SettingsController::getJsonBody()` / `saveAnimationConfigs()` called
   `OC\AppFramework\Http\Request::getContent()`, which is **protected** on
   Nextcloud >= 32 (`method_exists()` detects it but the call is a fatal

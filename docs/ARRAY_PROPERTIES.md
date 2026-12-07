@@ -116,7 +116,7 @@ Find all our summer events...
   "array_property": "events",
   "date_field": "date",
   "title_format": "{name} - {location}",
-  "id_format": "event_{index}",
+  "id_format": "{id}_{index}",
   "location_field": "location",
   "assigned_field": "manager",
   "description_fields": ["description", "manager", "_root.Title"]
@@ -136,8 +136,13 @@ Find all our summer events...
 ### Duplicate Management
 
 - Each event has unique ID generated according to id_format
+- Placeholders: `{id}` (the file frontmatter `id` — stable across renames),
+  `{index}` (position in the array), `{filename}`, item fields, `_root.*`
 - If event with same ID exists, it is updated (no duplicate)
-- If ID changes, new event is created
+- Events created by a previous sync that are no longer generated (item
+  removed, id_format changed, file deleted) are automatically deleted
+- The default `{id}_{index}` namespaces events per file: two files never
+  overwrite each other's events, and renaming a file keeps its events
 
 ##  Best Practices
 

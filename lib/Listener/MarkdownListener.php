@@ -5,6 +5,9 @@ namespace OCA\CRM\Listener;
 
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
+use OCP\Files\Node;
+use OCP\Files\Events\Node\NodeDeletedEvent;
+use OCP\Files\Events\Node\NodeRenamedEvent;
 use OCP\Files\Events\Node\NodeWrittenEvent;
 use Psr\Log\LoggerInterface;
 use OCP\Files\IRootFolder;
@@ -36,8 +39,21 @@ class MarkdownListener implements IEventListener {
     public function handle(Event $event): void {
         $this->logger->info('MarkdownListener déclenché.');
 
+        // Renommage : mettre à jour le nom source dans l'index des événements
+        // (l'URI des événements repose sur l'id du frontmatter, pas sur le nom)
+        if ($event instanceof NodeRenamedEvent) {
+            $this->handleFileRename($event->getSource(), $event->getTarget());
+            return;
+        }
+
         $node = $event->getNode();
         if (!$node instanceof File) return;
+
+        // Suppression du fichier : retirer les événements calendaires créés
+        if ($event instanceof NodeDeletedEvent) {
+            $this->handleFileDeletion($node);
+            return;
+        }
 
         $this->logger->info("Fichier écrit : " . $node->getPath());
 
@@ -460,25 +476,43 @@ class MarkdownListener implements IEventListener {
         
         if (empty($metadataClass) || $metadataClass !== $globalClass) {
             $this->logger->info("Calendrier ignoré - classe incorrecte. Attendu: " . $globalClass . ", Reçu: " . ($metadataClass ?? 'null'));
+            // Le fichier ne correspond plus à la classe : retirer les
+            // événements qui avaient été créés pour lui (sinon orphelins)
+            try {
+                $calDavBackend = \OC::$server->query(CalDavBackend::class);
+                $this->cleanEventsForFile($this->resolveFileKey($metadata, $name), $calDavBackend);
+            } catch (\Throwable $e) {
+                $this->logger->error("Nettoyage événements (classe incorrecte) impossible : " . $e->getMessage());
+            }
             return;
         }
         
         // Récupérer les configurations d'animations
         $animationConfigsJson = $this->config->getAppValue('crm', 'animation_configs', '[]');
         $animationConfigs = json_decode($animationConfigsJson, true) ?? [];
-        
+
         $this->logger->info("Traitement calendrier pour $name avec " . count($animationConfigs) . " configs animations");
-        
+
+        $fileKey = $this->resolveFileKey($metadata, $name);
+
         foreach ($animationConfigs as $config) {
             if (!$config['enabled']) {
                 $this->logger->info("Config animation {$config['id']} désactivée");
                 continue;
             }
-            
+
             // Vérifier le filtre de cette config
             $configFilter = $config['metadata_filter'] ?? [];
             if (!$this->matchesFilter($metadata, $configFilter)) {
                 $this->logger->info("Fichier ignoré par le filtre de la config {$config['id']}: " . $name);
+                // Le fichier n'appartient plus à cette config : retirer les
+                // événements qu'elle avait créés pour lui
+                try {
+                    $calDavBackend = \OC::$server->query(CalDavBackend::class);
+                    $this->cleanEventsForFile($fileKey, $calDavBackend, (string)$config['id']);
+                } catch (\Throwable $e) {
+                    $this->logger->error("Nettoyage événements (filtre) impossible : " . $e->getMessage());
+                }
                 continue;
             }
             
@@ -956,6 +990,182 @@ private function addContact(string $name, array $metadata): void {
         }
     }
 
+    // ─── Suivi des événements créés (anti-doublons / anti-orphelins) ────────
+
+    /** Clé appconfig de l'index {fileKey|configId → événements créés} */
+    private const EVENT_INDEX_KEY = 'sync_calendar_event_index';
+
+    /**
+     * Clé stable identifiant un fichier markdown : l'id du frontmatter, qui
+     * par convention ne change pas même si le fichier est renommé. Sans id,
+     * on retombe sur le nom sans extension (renommable, donc moins stable).
+     */
+    public function resolveFileKey(array $metadata, string $name): string {
+        $rawId = $this->getMetadataValue($metadata, 'id');
+        $rawId = is_string($rawId) ? trim($rawId, " \t\"'") : '';
+        $key = $rawId !== '' ? $rawId : preg_replace('/\.md$/i', '', $name);
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '_', (string)$key);
+        return $safe !== '' ? $safe : 'unknown';
+    }
+
+    /**
+     * URIs mémorisées qui ne font plus partie du set regénéré : à supprimer.
+     */
+    public static function computeStaleUris(?array $entry, array $newUris): array {
+        if ($entry === null) {
+            return [];
+        }
+        $old = is_array($entry['uris'] ?? null) ? $entry['uris'] : [];
+        return array_values(array_diff($old, $newUris));
+    }
+
+    private function getEventIndex(): array {
+        $index = json_decode($this->config->getAppValue('crm', self::EVENT_INDEX_KEY, '{}'), true);
+        return is_array($index) ? $index : [];
+    }
+
+    private function saveEventIndex(array $index): void {
+        $this->config->setAppValue('crm', self::EVENT_INDEX_KEY,
+            json_encode($index, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
+    /**
+     * Après une synchro : supprime du calendrier les événements créés
+     * précédemment pour (fichier, config) qui ne sont plus générés — item
+     * retiré, décalage d'index, id_format modifié, calendrier cible changé —
+     * puis mémorise le nouveau set.
+     */
+    private function applyEventIndex(string $fileKey, string $configId, $calendarId, array $newUris, string $sourceName, $calDavBackend): void {
+        try {
+            $index = $this->getEventIndex();
+            $entryKey = $fileKey . '|' . $configId;
+            $entry = $index[$entryKey] ?? null;
+
+            foreach (self::computeStaleUris($entry, $newUris) as $staleUri) {
+                try {
+                    $calDavBackend->deleteCalendarObject($entry['calendar_id'], $staleUri);
+                    $this->logger->info("Événement obsolète supprimé : $staleUri ($entryKey)");
+                } catch (\Exception $e) {
+                    $this->logger->warning("Impossible de supprimer l'événement obsolète $staleUri : " . $e->getMessage());
+                }
+            }
+
+            if (empty($newUris)) {
+                // Plus rien généré pour ce couple fichier/config
+                unset($index[$entryKey]);
+            } else {
+                $index[$entryKey] = [
+                    'source_name' => $sourceName,
+                    'calendar_id' => $calendarId,
+                    'uris' => array_values($newUris),
+                ];
+            }
+            $this->saveEventIndex($index);
+        } catch (\Exception $e) {
+            $this->logger->error("Erreur mise à jour index événements : " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Supprime tous les événements créés pour un fichier qui ne correspond
+     * plus (classe changée, filtre exclu, tableau disparu). $onlyConfigId
+     * limite la purge à une seule config d'animation.
+     */
+    private function cleanEventsForFile(string $fileKey, $calDavBackend, ?string $onlyConfigId = null): void {
+        try {
+            $index = $this->getEventIndex();
+            $changed = false;
+            foreach ($index as $entryKey => $entry) {
+                [$entryFileKey, $entryConfigId] = array_pad(explode('|', (string)$entryKey, 2), 2, '');
+                if ($entryFileKey !== $fileKey) {
+                    continue;
+                }
+                if ($onlyConfigId !== null && $entryConfigId !== $onlyConfigId) {
+                    continue;
+                }
+                foreach ($entry['uris'] ?? [] as $uri) {
+                    try {
+                        $calDavBackend->deleteCalendarObject($entry['calendar_id'], $uri);
+                        $this->logger->info("Événement supprimé (fichier $fileKey) : $uri");
+                    } catch (\Exception $e) {
+                        $this->logger->warning("Impossible de supprimer $uri : " . $e->getMessage());
+                    }
+                }
+                unset($index[$entryKey]);
+                $changed = true;
+            }
+            if ($changed) {
+                $this->saveEventIndex($index);
+            }
+        } catch (\Exception $e) {
+            $this->logger->error("Erreur nettoyage événements de $fileKey : " . $e->getMessage());
+        }
+    }
+
+    /** Suppression d'un fichier .md : purge par nom source (l'id n'est plus lisible) */
+    private function handleFileDeletion(File $node): void {
+        $name = $node->getName();
+        if (!preg_match('/\.md$/i', $name)) {
+            return;
+        }
+        try {
+            $calDavBackend = \OC::$server->query(CalDavBackend::class);
+        } catch (\Exception $e) {
+            $this->logger->error("CalDavBackend indisponible : " . $e->getMessage());
+            return;
+        }
+        $this->logger->info("Fichier supprimé : nettoyage de ses événements ($name)");
+        try {
+            $index = $this->getEventIndex();
+            $changed = false;
+            foreach ($index as $entryKey => $entry) {
+                if (($entry['source_name'] ?? '') !== $name) {
+                    continue;
+                }
+                foreach ($entry['uris'] ?? [] as $uri) {
+                    try {
+                        $calDavBackend->deleteCalendarObject($entry['calendar_id'], $uri);
+                        $this->logger->info("Événement supprimé (fichier $name) : $uri");
+                    } catch (\Exception $e) {
+                        $this->logger->warning("Impossible de supprimer $uri : " . $e->getMessage());
+                    }
+                }
+                unset($index[$entryKey]);
+                $changed = true;
+            }
+            if ($changed) {
+                $this->saveEventIndex($index);
+            }
+        } catch (\Exception $e) {
+            $this->logger->error("Erreur nettoyage après suppression : " . $e->getMessage());
+        }
+    }
+
+    /** Renommage : les événements restent (URI basée sur l'id), on suit le nouveau nom */
+    private function handleFileRename(Node $source, Node $target): void {
+        $oldName = $source->getName();
+        $newName = $target->getName();
+        if ($oldName === $newName || !preg_match('/\.md$/i', $newName)) {
+            return;
+        }
+        try {
+            $index = $this->getEventIndex();
+            $changed = false;
+            foreach ($index as $entryKey => $entry) {
+                if (($entry['source_name'] ?? '') === $oldName) {
+                    $index[$entryKey]['source_name'] = $newName;
+                    $changed = true;
+                }
+            }
+            if ($changed) {
+                $this->saveEventIndex($index);
+                $this->logger->info("Renommage $oldName -> $newName : index événements mis à jour");
+            }
+        } catch (\Exception $e) {
+            $this->logger->error("Erreur index après renommage : " . $e->getMessage());
+        }
+    }
+
     /**
      * Traite une configuration d'animation
      */
@@ -969,6 +1179,13 @@ private function addContact(string $name, array $metadata): void {
         // Vérifier si la propriété tableau existe
         if (!isset($metadata[$arrayProperty]) || !is_array($metadata[$arrayProperty])) {
             $logger->info("Propriété '$arrayProperty' non trouvée ou n'est pas un tableau dans $name");
+            // Le tableau a disparu : retirer les événements créés pour ce couple
+            try {
+                $this->cleanEventsForFile($this->resolveFileKey($metadata, $name),
+                    \OC::$server->query(CalDavBackend::class), (string)$config['id']);
+            } catch (\Throwable $e) {
+                $logger->error("Nettoyage (tableau disparu) impossible : " . $e->getMessage());
+            }
             return;
         }
 
@@ -1000,12 +1217,21 @@ private function addContact(string $name, array $metadata): void {
 
             $dateField = $config['date_field'] ?? 'date';
             $titleFormat = $config['title_format'] ?? '{' . $dateField . '}';
-            $idFormat = $config['id_format'] ?? 'event_{index}';
+            $idFormat = $config['id_format'] ?? '{id}_{index}';
             $descriptionFields = $config['description_fields'] ?? [];
             $locationField = $config['location_field'] ?? 'lieu';
             $assignedField = $config['assigned_field'] ?? 'assignés';
-            
-            $logger->info("Traitement du tableau '$arrayProperty' avec " . count($metadata[$arrayProperty]) . " éléments");
+
+            // Clé stable du fichier (id du frontmatter) : elle namespace les
+            // URIs pour éviter les collisions entre fichiers et survit aux
+            // renommages. {id} fait référence à cet id, pas aux champs items.
+            $fileKey = $this->resolveFileKey($metadata, $name);
+            $rawFileId = $this->getMetadataValue($metadata, 'id') ?? preg_replace('/\.md$/i', '', $name);
+
+            // URIs créés/mis à jour pendant cette synchro (pour le nettoyage)
+            $createdUris = [];
+
+            $logger->info("Traitement du tableau '$arrayProperty' avec " . count($metadata[$arrayProperty]) . " éléments (clé fichier : $fileKey)");
             
             // Parcourir chaque élément du tableau
             foreach ($metadata[$arrayProperty] as $index => $item) {
@@ -1016,7 +1242,7 @@ private function addContact(string $name, array $metadata): void {
                 
                 try {
                     // Générer le titre en remplaçant les placeholders (support _root.)
-                    $title = $titleFormat;
+                    $title = str_replace('{id}', $rawFileId, $titleFormat);
                     
                     // Remplacer les expressions dynamiques (ex: {name.split("-")[-1]})
                     if (preg_match_all('/\{([^}]+)\}/', $title, $allMatches)) {
@@ -1042,9 +1268,12 @@ private function addContact(string $name, array $metadata): void {
                             $title = str_replace('{_root.' . $rootField . '}', $value, $title);
                         }
                     }
-                    
+
                     // Générer l'ID unique avec support des placeholders
                     $eventId = $idFormat;
+
+                    // {id} = id du frontmatter du fichier (clé stable, insensible au renommage)
+                    $eventId = str_replace('{id}', $fileKey, $eventId);
                     
                     // Remplacer les placeholders standards
                     $eventId = str_replace('{index}', (string)$index, $eventId);
@@ -1122,6 +1351,7 @@ private function addContact(string $name, array $metadata): void {
                     $vcal .= "CALSCALE:GREGORIAN\r\n";
                     $vcal .= "BEGIN:VEVENT\r\n";
                     $vcal .= "UID:" . $eventId . "@nextcloud\r\n";
+                    $vcal .= "X-CRM-SOURCE:" . $fileKey . "\r\n";
                     $vcal .= "DTSTAMP:" . (new \DateTime('now', new \DateTimeZone('UTC')))->format('Ymd\THis\Z') . "\r\n";
                     $vcal .= "SUMMARY:" . $this->escapeICalendarText($title) . "\r\n";
                     
@@ -1167,11 +1397,16 @@ private function addContact(string $name, array $metadata): void {
                         $calDavBackend->createCalendarObject($calendar['id'], $filename, $vcal);
                         $logger->info("Animation créée: $filename - $title (config {$config['id']})");
                     }
-                    
+                    $createdUris[] = $filename;
+
                 } catch (\Exception $e) {
                     $logger->error("Erreur traitement élément $index de '$arrayProperty': " . $e->getMessage());
                 }
             }
+
+            // Nettoyage : supprimer les événements d'une synchro précédente qui
+            // ne sont plus générés (item retiré, id_format modifié, etc.)
+            $this->applyEventIndex($fileKey, (string)$config['id'], $calendar['id'], $createdUris, $name, $calDavBackend);
 
         } catch (\Exception $e) {
             $logger->error("Erreur traitement animation config {$config['id']}: " . $e->getMessage());
@@ -1306,11 +1541,14 @@ private function addContact(string $name, array $metadata): void {
             
             $dateField = $config['dateField'] ?? 'date';
             $titleFormat = $config['titleFormat'] ?? '{' . $dateField . '}';
-            $idFormat = $config['idFormat'] ?? 'event_{index}';
+            $idFormat = $config['idFormat'] ?? '{id}_{index}';
             $descriptionFields = $config['descriptionFields'] ?? [];
             $locationField = $config['location_field'] ?? 'lieu';
             $assignedField = $config['assigned_field'] ?? 'assignés';
-            
+
+            // Clé stable du fichier (id du frontmatter), cf. processAnimationConfig
+            $fileKey = $this->resolveFileKey($metadata, $name);
+
             $logger->info("Traitement du tableau '$propertyName' avec " . count($metadata[$propertyName]) . " éléments");
             
             // Parcourir chaque élément du tableau
@@ -1429,6 +1667,7 @@ private function addContact(string $name, array $metadata): void {
                     $vcal .= "CALSCALE:GREGORIAN\r\n";
                     $vcal .= "BEGIN:VEVENT\r\n";
                     $vcal .= "UID:" . $eventId . "@nextcloud\r\n";
+                    $vcal .= "X-CRM-SOURCE:" . $fileKey . "\r\n";
                     $vcal .= "DTSTAMP:" . (new \DateTime('now', new \DateTimeZone('UTC')))->format('Ymd\THis\Z') . "\r\n";
                     $vcal .= "SUMMARY:" . $this->escapeICalendarText($title) . "\r\n";
                     

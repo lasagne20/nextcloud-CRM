@@ -133,7 +133,7 @@ class AnimationSettings {
 						<li>Champs simples : Proviennent directement de chaque élément du tableau</li>
 					</ul>
 					<p><strong>Format du titre :</strong> Utilisez {nomChamp} pour insérer des valeurs (ex: {nom} - {date})</p>
-					<p><strong>Format de l'ID :</strong> Utilisez {index} et {filename} (ex: event_{index})</p>
+					<p><strong>Format de l'ID :</strong> Utilisez {id}, {index} et {filename} (ex: {id}_{index}) — {id} = id du frontmatter, clé stable du fichier</p>
 				</div>
 			</div>
 		`;
@@ -257,8 +257,8 @@ class AnimationSettings {
 						<div class="form-row">
 							<div class="form-group">
 								<label>🆔 Format de l'ID</label>
-								<input type="text" class="config-id-format" value="${this.escapeHtml(config.id_format)}" data-config-id="${config.id}" placeholder="event_{index}">
-								<small>Variables: {index} (numéro), {filename} (nom fichier)</small>
+								<input type="text" class="config-id-format" value="${this.escapeHtml(config.id_format)}" data-config-id="${config.id}" placeholder="{id}_{index}">
+								<small>Variables: {id} (id du fichier, stable), {index} (numéro), {filename} (nom fichier)</small>
 							</div>
 						</div>
 						<div class="form-row">
@@ -338,7 +338,7 @@ class AnimationSettings {
 			array_property: 'items',
 			date_field: 'date',
 			title_format: '{nom} - {date}',
-			id_format: 'event_{index}',
+			id_format: '{id}_{index}',
 			description_fields: ['statut', 'description'],
 			location_field: 'lieu',
 			assigned_field: 'assignés'

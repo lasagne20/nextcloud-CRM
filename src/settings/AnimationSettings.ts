@@ -75,7 +75,8 @@ class AnimationSettings {
 				const formData = new FormData();
 				formData.append('animation_configs', configsInput.value);
 				
-				const response = await fetch('/apps/crm/settings/saveAnimationConfigs', {
+				const url = (window as any).OC.generateUrl('/apps/crm/settings/saveAnimationConfigs');
+				const response = await fetch(url, {
 					method: 'POST',
 					headers: {
 						'requesttoken': (window as any).OC.requestToken
@@ -100,7 +101,7 @@ class AnimationSettings {
 
 	private async loadUserCalendars(userId: string): Promise<void> {
 		try {
-			const response = await fetch(`/apps/crm/settings/getUserCalendars/${userId}`);
+			const response = await fetch((window as any).OC.generateUrl(`/apps/crm/settings/getUserCalendars/${userId}`));
 			if (!response.ok) {
 				console.error('Erreur chargement calendriers:', response.statusText);
 				return;

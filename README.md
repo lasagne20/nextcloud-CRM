@@ -113,15 +113,10 @@ npm run test:coverage
    php occ app:enable crm
    ```
 
-5. **Patch Manager.php** (required once)
-   
-   Edit `/var/www/html/apps/workflowengine/lib/Manager.php`
-   
-   In the `getBuildInChecks()` method, add after `UserGroupMembership::class`:
-   ```php
-   // CRM: Markdown Metadata Check
-   $this->container->query(\OCA\CRM\Flow\MarkdownMetadataCheck::class),
-   ```
+   The "Markdown Metadata" workflow check registers itself automatically via
+   the official Nextcloud API (`RegisterChecksEvent`): **no patch of the
+   server is required**. On instances where an old manual patch of
+   `apps/workflowengine/lib/Manager.php` was applied, it can be safely reverted.
 
 ## 🚀 Usage
 
@@ -219,10 +214,10 @@ npm run stylelint:fix
 
 ### Check workflow integration
 ```bash
-# Verify that the check is registered
+# Verify that the check is registered (via RegisterChecksEvent, no server patch)
 docker exec nc_app php -r '
   $manager = \OC::$server->get(\OCA\WorkflowEngine\Manager::class);
-  $checks = $manager->getBuildInChecks();
+  $checks = $manager->getCheckList();
   echo "Number of checks: " . count($checks) . "\n";
   foreach($checks as $check) {
     echo get_class($check) . "\n";
@@ -244,7 +239,7 @@ docker exec nc_app php -r '
 - Clear cache: `php occ maintenance:repair`
 - Reload app: `php occ app:disable crm && php occ app:enable crm`
 - Verify that `js/workflowengine-check.js` exists
-- Check Manager.php patch
+- Verify that the CRM app is enabled (the check self-registers via `RegisterChecksEvent`)
 
 ### Error "preg_match(): Delimiter must not be alphanumeric"
 

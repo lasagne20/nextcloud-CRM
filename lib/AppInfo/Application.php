@@ -10,6 +10,7 @@ use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
 use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\Files\Events\Node\NodeWrittenEvent;
+use OCP\WorkflowEngine\Events\RegisterChecksEvent;
 
 /**
  * CRM Application
@@ -34,6 +35,13 @@ class Application extends App implements IBootstrap {
         $context->registerEventListener(
             NodeWrittenEvent::class,
             \OCA\CRM\Listener\MarkdownListener::class
+        );
+
+        // Register the "Markdown Metadata" workflow check via the official API
+        // (no patch of the server's workflowengine is required)
+        $context->registerEventListener(
+            RegisterChecksEvent::class,
+            \OCA\CRM\Listener\RegisterWorkflowChecksListener::class
         );
     }
 

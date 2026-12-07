@@ -67,5 +67,8 @@
   // Configuration Testing API VS Code
   "testing.automaticallyOpenPeekView": "failureInVisibleDocument",
   "testing.saveBeforeTest": true,
-  "testing.automaticallyOpenTestResults": "neverOpen"
+  "testing.automaticallyOpenTestResults": "neverOpen",
+  "chat.tools.terminal.autoApprove": {
+    ".\\test-settings-api.ps1": true
+  }
 }

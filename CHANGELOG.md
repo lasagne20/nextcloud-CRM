@@ -13,6 +13,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+## [0.1.6] - 2026-12-07
+
+### Changed
+- Workflow check "Markdown Metadata" is now registered through the official
+  Nextcloud API (`RegisterChecksEvent`, available since NC 18): **no manual
+  patch of `workflowengine/lib/Manager.php` is required anymore**. Existing
+  patches can be safely reverted.
+- Removed the non-standard `<signature>` block from `appinfo/info.xml`
+  (the app store signature belongs in the release `.sig` file, not in
+  `info.xml`).
+
+### Fixed
+- Multi-sync admin settings (backend & frontend):
+  - Auto-save of global sync fields never triggered (listened on
+    non-existent field IDs `sync_contact_global_*` instead of
+    `sync_contacts_global_*`)
+  - `sync_calendar_array_properties` was silently wiped with `{}` on every
+    save; it is now preserved when no editor field exists
+  - HTML/XSS injection in config rendering (values were interpolated
+    unescaped into `innerHTML`); UI is now built via the DOM API
+  - Inline event handlers (blocked by the Nextcloud CSP) replaced with
+    `addEventListener`
+  - Concurrent saves are serialized; a manual save cancels the pending
+    auto-save debounce
+  - Metadata filter JSON validation (non-object JSON rejected, user feedback)
+  - Config IDs made collision-free; duplicate-ID removal is now surgical
+- Security: `SettingsController::saveSyncSettings` and `saveAnimationConfigs`
+  now require an admin session and a CSRF token (previously callable by any
+  logged-in user)
+- `SettingsController` no longer calls `getContent()` on `OCP\IRequest`
+  (method not part of the interface); protected `getJsonBody()` with fallback
+- Missing config keys are never overwritten with default values on the
+  server side
+- PHP unit test suite repair: composer `autoload-dev` for OCP, bootstrap
+  loading of `TestCase` and `OC\Hooks\Emitter` stub, PHPUnit 10 config,
+  `FileController` test constructor drift, listener tests re-synced with the
+  storage-based file reading
+
+## [0.1.5] - 2026-02-24
+
+### Fixed
+- Fixed animation configs being erased when saving sync settings
+  - `saveSyncSettings()` was overwriting `animation_configs` with `[]` because `MultiSyncSettings.ts` never includes it in its payload
+  - Removed `animation_configs` handling from `saveSyncSettings()` — it is exclusively managed by `saveAnimationConfigs()`
+
+## [0.1.4] - 2026-02-24
+
+### Fixed
+- Fixed 405/503 errors on settings API routes caused by pending Nextcloud DB upgrade after installing Calendar/Contacts apps — run `occ upgrade` after installing
+- Fixed hardcoded API URLs in `MultiSyncSettings.ts` and `AnimationSettings.ts`
+  - Changed `/apps/crm/settings/sync`, `/apps/crm/settings/saveAnimationConfigs` and `/apps/crm/settings/getUserCalendars/{userId}` to use `OC.generateUrl()` for compatibility with Nextcloud subfolder installs
+
+## [0.1.3] - 2026-02-24
+
+### Fixed
+- Fixed contact sync race condition: `NodeWrittenEvent` was fired before file content was available in Nextcloud's VFS cache
+  - Changed file reading from `$node->fopen('r')` (VFS layer) to `$node->getStorage()->fopen($node->getInternalPath(), 'r')` (direct storage backend)
+  - Eliminates duplicate event processing (2 events per write → 1 event)
+  - Eliminates "Contact ignoré - classe incorrecte" false negatives on first write
+  - Eliminates "dirty table reads" debug noise in logs
+- Fixed dead code in `AdminSettings.ts`
+  - Removed `MDManagementApp` class (referenced non-existent DOM elements)
+  - Removed `SyncSettingsManager` class (wrong element IDs, conflicted with `MultiSyncSettings.ts`)
+
 ## [0.1.1] - 2026-01-27
 
 ### Fixed

@@ -1,159 +1,304 @@
-import { MDManagementApp } from '../../src/settings/AdminSettings';
+import { GeneralSettingsManager } from '../../src/settings/AdminSettings';
 
-// Mock DOM elements
-const mockContainer = document.createElement('div');
-const mockButton = document.createElement('button');
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
-describe('MDManagementApp', () => {
-  beforeEach(() => {
-    // Reset DOM
-    document.body.innerHTML = `
-      <div id="test-container"></div>
-      <button id="test-add-btn">Add</button>
-    `;
+function setupDOM(overrides: Partial<{
+  configPath: string;
+  vaultPath: string;
+}> = {}) {
+  document.body.innerHTML = `
+    <button id="crm-save-settings">💾 Enregistrer la configuration générale</button>
+    <input  id="crm-config-path" value="${overrides.configPath ?? '/apps/crm/config'}" />
+    <input  id="crm-vault-path"  value="${overrides.vaultPath  ?? 'vault'}" />
+    <span   id="crm-save-status"></span>
+  `;
+}
+
+function mockFetchOk(body: object = { status: 'ok', message: 'Paramètres enregistrés avec succès' }) {
+  (global.fetch as jest.Mock).mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    json: async () => body,
   });
+}
 
-  afterEach(() => {
-    document.body.innerHTML = '';
+function mockFetchError(status = 500) {
+  (global.fetch as jest.Mock).mockResolvedValueOnce({
+    ok: false,
+    status,
+    text: async () => 'Internal Server Error',
+    json: async () => ({ error: 'Server error' }),
   });
+}
 
-  describe('Constructor', () => {
-    test('should initialize with valid container and button IDs', () => {
-      const app = new MDManagementApp('test-container', 'test-add-btn');
-      expect(app).toBeInstanceOf(MDManagementApp);
-    });
-
-    test('should throw error when container is not found', () => {
-      expect(() => {
-        new MDManagementApp('nonexistent-container', 'test-add-btn');
-      }).toThrow('Conteneur ou bouton introuvable !');
-    });
-
-    test('should throw error when button is not found', () => {
-      expect(() => {
-        new MDManagementApp('test-container', 'nonexistent-button');
-      }).toThrow('Conteneur ou bouton introuvable !');
-    });
-
-    test('should throw error when both elements are not found', () => {
-      expect(() => {
-        new MDManagementApp('nonexistent-container', 'nonexistent-button');
-      }).toThrow('Conteneur ou bouton introuvable !');
-    });
-  });
-
-  describe('DOM Integration', () => {
-    test('should reference correct DOM elements', () => {
-      const app = new MDManagementApp('test-container', 'test-add-btn');
-      
-      // Test that the app was created successfully with the right elements
-      expect(app).toBeDefined();
-    });
-
-    test('should work with different element IDs', () => {
-      // Add different elements
-      document.body.innerHTML += `
-        <div id="custom-container"></div>
-        <button id="custom-btn">Custom</button>
-      `;
-
-      const app = new MDManagementApp('custom-container', 'custom-btn');
-      expect(app).toBeInstanceOf(MDManagementApp);
-    });
-  });
-
-  describe('Initialization State', () => {
-    test('should initialize section count correctly', () => {
-      const app = new MDManagementApp('test-container', 'test-add-btn');
-      
-      // Since sectionCount is private, we test indirectly
-      expect(app).toBeDefined();
-    });
-  });
-});
+// ─── Suite ────────────────────────────────────────────────────────────────────
 
 describe('GeneralSettingsManager', () => {
   beforeEach(() => {
-    // Mock fetch for settings operations
     global.fetch = jest.fn();
-    
-    // Setup DOM for GeneralSettingsManager
-    document.body.innerHTML = `
-      <button id="crm-save-settings">Save</button>
-      <input id="crm-config-path" value="/test/config" />
-      <input id="crm-vault-path" value="test-vault" />
-      <span id="crm-save-status"></span>
-    `;
+    setupDOM();
   });
 
   afterEach(() => {
     document.body.innerHTML = '';
     jest.clearAllMocks();
+    jest.useRealTimers();
   });
 
-  // Note: GeneralSettingsManager is not exported in the current file
-  // This is a conceptual test structure for when it becomes testable
+  // ── Initialisation DOM ──────────────────────────────────────────────────────
 
-  describe('Constructor (Conceptual)', () => {
-    test('should find all required DOM elements', () => {
-      // Test that all elements exist
-      const saveBtn = document.getElementById('crm-save-settings');
-      const configPath = document.getElementById('crm-config-path');
-      const vaultPath = document.getElementById('crm-vault-path');
-      const status = document.getElementById('crm-save-status');
-
-      expect(saveBtn).toBeTruthy();
-      expect(configPath).toBeTruthy();
-      expect(vaultPath).toBeTruthy();
-      expect(status).toBeTruthy();
+  describe('Initialisation', () => {
+    test('trouve tous les éléments DOM requis', () => {
+      expect(() => new GeneralSettingsManager()).not.toThrow();
     });
 
-    test('should attach event listeners to save button', () => {
-      const saveBtn = document.getElementById('crm-save-settings') as HTMLButtonElement;
-      const clickHandler = jest.fn();
-      
-      saveBtn.addEventListener('click', clickHandler);
-      saveBtn.click();
-      
-      expect(clickHandler).toHaveBeenCalled();
+    test('attache un listener de clic sur le bouton Save', () => {
+      new GeneralSettingsManager();
+      const btn = document.getElementById('crm-save-settings') as HTMLButtonElement;
+      // Une fois instancié, le bouton doit avoir un listener — on vérifie via un clic
+      // sans crash (fetch mock en place)
+      mockFetchOk();
+      expect(() => btn.click()).not.toThrow();
+    });
+
+    test('lit les valeurs initiales des inputs', () => {
+      setupDOM({ configPath: '/custom/path', vaultPath: 'my-vault' });
+      new GeneralSettingsManager();
+      expect((document.getElementById('crm-config-path') as HTMLInputElement).value).toBe('/custom/path');
+      expect((document.getElementById('crm-vault-path')  as HTMLInputElement).value).toBe('my-vault');
     });
   });
 
-  describe('Settings Validation (Conceptual)', () => {
-    test('should validate required fields', () => {
-      const configPath = (document.getElementById('crm-config-path') as HTMLInputElement);
-      const vaultPath = (document.getElementById('crm-vault-path') as HTMLInputElement);
+  // ── Validation ──────────────────────────────────────────────────────────────
 
-      // Test empty values
-      configPath.value = '';
-      vaultPath.value = '';
+  describe('Validation des champs', () => {
+    test('affiche une erreur si config_path est vide', async () => {
+      setupDOM({ configPath: '', vaultPath: 'vault' });
+      new GeneralSettingsManager();
 
-      expect(configPath.value).toBe('');
-      expect(vaultPath.value).toBe('');
+      document.getElementById('crm-save-settings')!.click();
+      await Promise.resolve(); // flush microtasks
+
+      const status = document.getElementById('crm-save-status') as HTMLSpanElement;
+      expect(status.textContent).toBe('Veuillez remplir tous les champs');
+      expect(status.className).toBe('error');
+      expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    test('should handle valid input values', () => {
-      const configPath = (document.getElementById('crm-config-path') as HTMLInputElement);
-      const vaultPath = (document.getElementById('crm-vault-path') as HTMLInputElement);
+    test('affiche une erreur si vault_path est vide', async () => {
+      setupDOM({ configPath: '/apps/crm/config', vaultPath: '' });
+      new GeneralSettingsManager();
 
-      configPath.value = '/valid/config/path';
-      vaultPath.value = 'valid-vault';
+      document.getElementById('crm-save-settings')!.click();
+      await Promise.resolve();
 
-      expect(configPath.value.trim()).toBeTruthy();
-      expect(vaultPath.value.trim()).toBeTruthy();
+      const status = document.getElementById('crm-save-status') as HTMLSpanElement;
+      expect(status.textContent).toBe('Veuillez remplir tous les champs');
+      expect(status.className).toBe('error');
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    test('ne bloque pas si les deux champs sont remplis', async () => {
+      mockFetchOk();
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await Promise.resolve();
+
+      expect(global.fetch).toHaveBeenCalledTimes(1);
     });
   });
 
-  describe('Status Display (Conceptual)', () => {
-    test('should have status element for feedback', () => {
-      const statusSpan = document.getElementById('crm-save-status') as HTMLSpanElement;
-      
-      // Test status updates
-      statusSpan.textContent = 'Test message';
-      statusSpan.className = 'error';
+  // ── Payload envoyé ──────────────────────────────────────────────────────────
 
-      expect(statusSpan.textContent).toBe('Test message');
-      expect(statusSpan.className).toBe('error');
+  describe('Requête fetch', () => {
+    test('envoie POST vers /apps/crm/settings/general', async () => {
+      mockFetchOk();
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      // Attendre la fin de la promesse async
+      await new Promise(r => setTimeout(r, 0));
+
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/apps/crm/settings/general',
+        expect.objectContaining({ method: 'POST' })
+      );
+    });
+
+    test('inclut config_path et vault_path dans le body JSON', async () => {
+      setupDOM({ configPath: '/my/config', vaultPath: 'my-vault' });
+      mockFetchOk();
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const [, options] = (global.fetch as jest.Mock).mock.calls[0];
+      const body = JSON.parse(options.body);
+      expect(body.config_path).toBe('/my/config');
+      expect(body.vault_path).toBe('my-vault');
+    });
+
+    test('envoie le CSRF token dans les headers', async () => {
+      mockFetchOk();
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const [, options] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(options.headers['requesttoken']).toBe('test-token');
+      expect(options.headers['Content-Type']).toBe('application/json');
+    });
+
+    test('trim les espaces dans les valeurs avant envoi', async () => {
+      setupDOM({ configPath: '  /trimmed/path  ', vaultPath: '  trimmed-vault  ' });
+      mockFetchOk();
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const [, options] = (global.fetch as jest.Mock).mock.calls[0];
+      const body = JSON.parse(options.body);
+      expect(body.config_path).toBe('/trimmed/path');
+      expect(body.vault_path).toBe('trimmed-vault');
+    });
+  });
+
+  // ── Chargement / désactivation du bouton ────────────────────────────────────
+
+  describe('État du bouton pendant la sauvegarde', () => {
+    test('désactive le bouton pendant la requête', async () => {
+      let resolveFetch!: (v: any) => void;
+      (global.fetch as jest.Mock).mockReturnValueOnce(new Promise(r => { resolveFetch = r; }));
+
+      new GeneralSettingsManager();
+      const btn = document.getElementById('crm-save-settings') as HTMLButtonElement;
+
+      btn.click();
+      await Promise.resolve(); // 1er tick : la promesse fetch est lancée
+
+      expect(btn.disabled).toBe(true);
+      expect(btn.textContent).toBe('⏳ Enregistrement...');
+
+      // Résoudre la requête
+      resolveFetch({ ok: true, status: 200, json: async () => ({ message: 'ok' }) });
+      await new Promise(r => setTimeout(r, 0));
+    });
+
+    test('réactive le bouton après un succès', async () => {
+      mockFetchOk();
+      new GeneralSettingsManager();
+      const btn = document.getElementById('crm-save-settings') as HTMLButtonElement;
+
+      btn.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      expect(btn.disabled).toBe(false);
+      expect(btn.textContent).toBe('💾 Enregistrer les paramètres');
+    });
+
+    test('réactive le bouton après une erreur HTTP', async () => {
+      mockFetchError(500);
+      new GeneralSettingsManager();
+      const btn = document.getElementById('crm-save-settings') as HTMLButtonElement;
+
+      btn.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      expect(btn.disabled).toBe(false);
+    });
+  });
+
+  // ── Retour serveur ──────────────────────────────────────────────────────────
+
+  describe('Affichage du statut', () => {
+    test('affiche le message de succès retourné par le serveur', async () => {
+      mockFetchOk({ status: 'ok', message: 'Paramètres enregistrés avec succès' });
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const status = document.getElementById('crm-save-status') as HTMLSpanElement;
+      expect(status.textContent).toBe('Paramètres enregistrés avec succès');
+      expect(status.className).toBe('success');
+    });
+
+    test('affiche un message générique si le serveur ne renvoie pas de message', async () => {
+      mockFetchOk({ status: 'ok' }); // pas de champ message
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const status = document.getElementById('crm-save-status') as HTMLSpanElement;
+      expect(status.textContent).toBe('Paramètres enregistrés !');
+    });
+
+    test('affiche une erreur en cas de réponse HTTP non-ok', async () => {
+      mockFetchError(500);
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const status = document.getElementById('crm-save-status') as HTMLSpanElement;
+      expect(status.textContent).toBe('Erreur lors de l\'enregistrement');
+      expect(status.className).toBe('error');
+    });
+
+    test('affiche une erreur réseau (fetch rejeté)', async () => {
+      (global.fetch as jest.Mock).mockRejectedValueOnce(new Error('Network error'));
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const status = document.getElementById('crm-save-status') as HTMLSpanElement;
+      expect(status.textContent).toBe('Erreur lors de l\'enregistrement');
+      expect(status.className).toBe('error');
+    });
+
+    test('efface le message de succès après 5 secondes', async () => {
+      jest.useFakeTimers();
+      mockFetchOk();
+      new GeneralSettingsManager();
+
+      document.getElementById('crm-save-settings')!.click();
+
+      // Vider la file des microtâches sans utiliser setTimeout (incompatible avec fakeTimers)
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+
+      const status = document.getElementById('crm-save-status') as HTMLSpanElement;
+      expect(status.className).toBe('success');
+
+      // Avancer jusqu'à l'expiration du timer de nettoyage (5000 ms)
+      jest.advanceTimersByTime(5000);
+      await Promise.resolve(); // laisser les callbacks post-timer s'exécuter
+
+      expect(status.textContent).toBe('');
+      expect(status.className).toBe('');
+    });
+  });
+
+  // ── Pas de doublon de listener (SyncSettingsManager supprimé) ───────────────
+
+  describe('Absence de conflit SyncSettingsManager', () => {
+    test('le bouton #crm-save-sync-settings n\'est pas écouté par AdminSettings.ts', () => {
+      // On vérifie qu'aucun abonnement n'est enregistré sur ce bouton depuis AdminSettings
+      document.body.innerHTML += '<button id="crm-save-sync-settings"></button>';
+      new GeneralSettingsManager();
+
+      const syncBtn = document.getElementById('crm-save-sync-settings') as HTMLButtonElement;
+      const spy = jest.fn();
+      // On remplace fetch par le spy pour détecter un appel non voulu
+      (global.fetch as jest.Mock) = spy;
+
+      syncBtn.click();
+      expect(spy).not.toHaveBeenCalled();
     });
   });
 });

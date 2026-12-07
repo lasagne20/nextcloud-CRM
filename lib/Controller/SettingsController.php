@@ -46,39 +46,57 @@ class SettingsController extends Controller {
     }
 
     /**
-     * @NoAdminRequired
-     * @NoCSRFRequired
+     * @AdminRequired
+     * @CSRFCheck
      */
-    public function saveSyncSettings(
-        bool $sync_contacts_global_enabled = false,
-        string $sync_contacts_global_class = 'Personne',
-        string $sync_contacts_global_mapping = '{}',
-        string $sync_contacts_global_filter = '{}',
-        string $sync_contacts_configs = '[]',
-        bool $sync_calendar_global_enabled = false,
-        string $sync_calendar_global_class = 'Action',
-        string $sync_calendar_global_mapping = '{}',
-        string $sync_calendar_array_properties = '{}',
-        string $sync_calendar_global_filter = '{}',
-        string $sync_calendar_configs = '[]',
-        string $animation_configs = '[]'
-    ): DataResponse {
-        $this->config->setAppValue($this->appName, 'sync_contacts_global_enabled', $sync_contacts_global_enabled ? '1' : '0');
-        $this->config->setAppValue($this->appName, 'sync_contacts_global_class', $sync_contacts_global_class);
-        $this->config->setAppValue($this->appName, 'sync_contacts_global_mapping', $sync_contacts_global_mapping);
-        $this->config->setAppValue($this->appName, 'sync_contacts_global_filter', $sync_contacts_global_filter);
-        $this->config->setAppValue($this->appName, 'sync_contacts_configs', $sync_contacts_configs);
-        
-        $this->config->setAppValue($this->appName, 'sync_calendar_global_enabled', $sync_calendar_global_enabled ? '1' : '0');
-        $this->config->setAppValue($this->appName, 'sync_calendar_global_class', $sync_calendar_global_class);
-        $this->config->setAppValue($this->appName, 'sync_calendar_global_mapping', $sync_calendar_global_mapping);
-        $this->config->setAppValue($this->appName, 'sync_calendar_array_properties', $sync_calendar_array_properties);
-        $this->config->setAppValue($this->appName, 'sync_calendar_global_filter', $sync_calendar_global_filter);
-        $this->config->setAppValue($this->appName, 'sync_calendar_configs', $sync_calendar_configs);
-        
-        $this->config->setAppValue($this->appName, 'animation_configs', $animation_configs);
-        
-        return new DataResponse(['status' => 'ok', 'message' => 'Paramètres de synchronisation enregistrés avec succès']);
+    public function saveSyncSettings(): DataResponse {
+        try {
+            // Lire le JSON depuis le body de la requête (Nextcloud lit php://input en premier)
+            $jsonBody = $this->getJsonBody();
+            $params = json_decode($jsonBody ?? '', true);
+
+            if ($params === null) {
+                // Fallback: essayer les paramètres POST standards
+                $params = $this->request->getParams();
+            }
+            
+            $sync_contacts_global_enabled = $params['sync_contacts_global_enabled'] ?? false;
+            $sync_contacts_global_class = $params['sync_contacts_global_class'] ?? 'Personne';
+            $sync_contacts_global_mapping = $params['sync_contacts_global_mapping'] ?? '{}';
+            $sync_contacts_global_filter = $params['sync_contacts_global_filter'] ?? '{}';
+            
+            $sync_calendar_global_enabled = $params['sync_calendar_global_enabled'] ?? false;
+            $sync_calendar_global_class = $params['sync_calendar_global_class'] ?? 'Action';
+            $sync_calendar_global_mapping = $params['sync_calendar_global_mapping'] ?? '{}';
+            $sync_calendar_global_filter = $params['sync_calendar_global_filter'] ?? '{}';
+            
+            $this->config->setAppValue($this->appName, 'sync_contacts_global_enabled', $sync_contacts_global_enabled ? '1' : '0');
+            $this->config->setAppValue($this->appName, 'sync_contacts_global_class', $sync_contacts_global_class);
+            $this->config->setAppValue($this->appName, 'sync_contacts_global_mapping', $sync_contacts_global_mapping);
+            $this->config->setAppValue($this->appName, 'sync_contacts_global_filter', $sync_contacts_global_filter);
+            
+            $this->config->setAppValue($this->appName, 'sync_calendar_global_enabled', $sync_calendar_global_enabled ? '1' : '0');
+            $this->config->setAppValue($this->appName, 'sync_calendar_global_class', $sync_calendar_global_class);
+            $this->config->setAppValue($this->appName, 'sync_calendar_global_mapping', $sync_calendar_global_mapping);
+            $this->config->setAppValue($this->appName, 'sync_calendar_global_filter', $sync_calendar_global_filter);
+            
+            // Ces clés contiennent l'état complet des configs. Si le client ne
+            // les envoie pas (champ absent du DOM, données initiales illisibles),
+            // la valeur par défaut ne doit JAMAIS écraser la valeur existante.
+            if (isset($params['sync_contacts_configs'])) {
+                $this->config->setAppValue($this->appName, 'sync_contacts_configs', $params['sync_contacts_configs']);
+            }
+            if (isset($params['sync_calendar_configs'])) {
+                $this->config->setAppValue($this->appName, 'sync_calendar_configs', $params['sync_calendar_configs']);
+            }
+            if (isset($params['sync_calendar_array_properties'])) {
+                $this->config->setAppValue($this->appName, 'sync_calendar_array_properties', $params['sync_calendar_array_properties']);
+            }
+            
+            return new DataResponse(['status' => 'ok', 'message' => 'Paramètres de synchronisation enregistrés avec succès']);
+        } catch (\Exception $e) {
+            return new DataResponse(['error' => $e->getMessage()], 500);
+        }
     }
 
     /**
@@ -127,11 +145,38 @@ class SettingsController extends Controller {
     }
 
     /**
-     * @NoAdminRequired
-     * @NoCSRFRequired
+     * Lit le body brut de la requête.
+     *
+     * OCP\IRequest n'expose pas getContent() : cette méthode n'existe que sur
+     * l'implémentation concrète du serveur (OC\AppFramework\Http\Request).
+     * En production on l'utilise si disponible, sinon on relit php://input.
+     * Elle est protégée pour rester stubbable en test unitaire.
      */
-    public function saveAnimationConfigs(string $animation_configs = '[]'): DataResponse {
+    protected function getJsonBody(): ?string {
+        if (method_exists($this->request, 'getContent')) {
+            $content = $this->request->getContent();
+            return is_string($content) && $content !== '' ? $content : null;
+        }
+        $raw = file_get_contents('php://input');
+        return is_string($raw) && $raw !== '' ? $raw : null;
+    }
+
+    /**
+     * @AdminRequired
+     * @CSRFCheck
+     */
+    public function saveAnimationConfigs(): DataResponse {
         try {
+            // Lire le JSON depuis le body de la requête via IRequest
+            $jsonBody = $this->request->getContent();
+            $params = json_decode($jsonBody, true);
+            
+            if ($params === null) {
+                $params = $this->request->getParams();
+            }
+            
+            $animation_configs = $params['animation_configs'] ?? '[]';
+            
             // Valider le JSON
             $configs = json_decode($animation_configs, true);
             if ($configs === null && $animation_configs !== '[]') {

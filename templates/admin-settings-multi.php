@@ -4,7 +4,12 @@ script('crm', 'admin-settings');
 style('crm', 'properties-style');
 ?>
 
-<div id="crm-admin-settings" class="section">
+<div id="crm-admin-settings" class="section"
+     data-users="<?php echo htmlspecialchars(json_encode($_['users'] ?? [])); ?>"
+     data-debug-users="<?php echo htmlspecialchars(json_encode($_['debug_users'] ?? [])); ?>"
+     data-contacts-configs="<?php echo htmlspecialchars($_['sync_contacts_configs'] ?? '[]'); ?>"
+     data-calendar-configs="<?php echo htmlspecialchars($_['sync_calendar_configs'] ?? '[]'); ?>"
+     data-calendar-array-properties="<?php echo htmlspecialchars($_['sync_calendar_array_properties'] ?? '{}'); ?>">
     <h1>Paramètres CRM</h1>
 
     <div class="crm-settings-group">

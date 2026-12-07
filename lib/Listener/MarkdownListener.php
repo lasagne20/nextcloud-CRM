@@ -44,21 +44,31 @@ class MarkdownListener implements IEventListener {
         if ($node->getMimetype() !== 'text/markdown') return;
 
         try {
-            $stream = $node->fopen('r');
+            // Lire via le backend de stockage directement, sans passer par la couche VFS
+            // (node->fopen() passe par HookConnector::read qui relit le filecache non encore flushé)
+            $storage = $node->getStorage();
+            $stream = $storage->fopen($node->getInternalPath(), 'r');
+            if ($stream === false) {
+                $this->logger->warning("Impossible d'ouvrir le fichier : " . $node->getName());
+                return;
+            }
             $text = stream_get_contents($stream);
             fclose($stream);
-            
+
+            if (empty(trim($text))) {
+                $this->logger->info("Fichier vide ignoré : " . $node->getName());
+                return;
+            }
+
             // S'assurer que le texte est en UTF-8
             if (!mb_check_encoding($text, 'UTF-8')) {
                 $text = mb_convert_encoding($text, 'UTF-8', mb_detect_encoding($text, ['UTF-8', 'ISO-8859-1', 'Windows-1252'], true));
             }
 
             $metadata = $this->parseMdMetadata($text);
-            $this->logger->info("Metadata extraits: " . json_encode($metadata, JSON_UNESCAPED_UNICODE));
 
             // Traiter les contacts si activé
             $contactsGlobalEnabled = $this->config->getAppValue('crm', 'sync_contacts_global_enabled', '0') === '1';
-            $this->logger->info("Contacts global enabled: " . ($contactsGlobalEnabled ? 'OUI' : 'NON'));
             if ($contactsGlobalEnabled) {
                 $this->processContactConfigs($node->getName(), $metadata);
             }
@@ -399,8 +409,8 @@ class MarkdownListener implements IEventListener {
             $this->logger->info("$key = '$value'");
         }
         
-        // Vérifier si c'est la bonne classe (insensible à la casse)
-        $metadataClass = $this->getMetadataValue($metadata, 'Classe');
+        // Vérifier si c'est la bonne classe (essayer 'class' en anglais puis 'Classe' en français)
+        $metadataClass = $this->getMetadataValue($metadata, 'class') ?? $this->getMetadataValue($metadata, 'Classe');
         
         if (empty($metadataClass) || $metadataClass !== $globalClass) {
             $this->logger->info("Contact ignoré - classe incorrecte. Attendu: " . $globalClass . ", Reçu: " . ($metadataClass ?? 'null'));

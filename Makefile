@@ -63,6 +63,17 @@ build: install build-js
 		--exclude=/*.ps1 \
 		--exclude=/*.sh \
 		--exclude=/src \
+		--exclude=/vendor \
+		--exclude=/appstore.json \
+		--exclude=/docker-compose.yml \
+		--exclude=/.eslintrc.cjs \
+		--exclude=/.nvmrc \
+		--exclude=/.php-cs-fixer.dist.php \
+		--exclude=/*.JPG \
+		--exclude=/css/*.old \
+		--exclude=/js/*.map \
+		--exclude=/js/*.ts \
+		--exclude=/js/js \
 		$(CURDIR)/ $(source_dir)/$(app_name)
 
 # Create appstore package
@@ -85,6 +96,26 @@ appstore-unsigned: build
 	mkdir -p "$(appstore_dir)"
 	@echo "Creating archive (unsigned)..."
 	cd "$(source_dir)" && tar -czf "$(appstore_dir)/$(package_name)-$(version).tar.gz" $(app_name)
+	@echo "Package created: $(appstore_dir)/$(package_name)-$(version).tar.gz"
+	@echo "Version: $(version)"
+
+# Portable appstore package (whitelist tar, no rsync required — works on Windows)
+appstore-tar:
+	mkdir -p "$(appstore_dir)"
+	tar -C "$(CURDIR)/.." -czf "$(appstore_dir)/$(package_name)-$(version).tar.gz" \
+		--exclude='$(app_name)/css/*.old' \
+		--exclude='$(app_name)/js/*.map' \
+		--exclude='$(app_name)/js/*.ts' \
+		--exclude='$(app_name)/js/js' \
+		$(app_name)/appinfo $(app_name)/lib $(app_name)/templates \
+		$(app_name)/css $(app_name)/js $(app_name)/img \
+		$(app_name)/README.md $(app_name)/CHANGELOG.md
+	@if [ -f $(cert_dir)/$(app_name).key ]; then \
+		echo "Signing package..."; \
+		openssl dgst -sha512 -sign $(cert_dir)/$(app_name).key "$(appstore_dir)/$(package_name)-$(version).tar.gz" | openssl base64 > "$(appstore_dir)/$(package_name)-$(version).tar.gz.sig"; \
+	else \
+		echo "Warning: No certificate found at $(cert_dir)/$(app_name).key - package not signed"; \
+	fi
 	@echo "Package created: $(appstore_dir)/$(package_name)-$(version).tar.gz"
 	@echo "Version: $(version)"
 
@@ -118,6 +149,17 @@ package-only:
 		--exclude=/*.ps1 \
 		--exclude=/*.sh \
 		--exclude=/src \
+		--exclude=/vendor \
+		--exclude=/appstore.json \
+		--exclude=/docker-compose.yml \
+		--exclude=/.eslintrc.cjs \
+		--exclude=/.nvmrc \
+		--exclude=/.php-cs-fixer.dist.php \
+		--exclude=/*.JPG \
+		--exclude=/css/*.old \
+		--exclude=/js/*.map \
+		--exclude=/js/*.ts \
+		--exclude=/js/js \
 		"$(CURDIR)/" "$(source_dir)/$(app_name)"
 	mkdir -p "$(sign_dir)"
 	mkdir -p "$(appstore_dir)"
@@ -147,4 +189,4 @@ set-version:
 show-version:
 	@echo "Current version: $(version)"
 
-.PHONY: all clean install build-js test build appstore appstore-unsigned set-version show-version
+.PHONY: all clean install build-js test build appstore appstore-unsigned appstore-tar package-only set-version show-version

@@ -13,6 +13,7 @@ use OCP\Files\File;
 use OCP\IUser;
 use OCP\IUserSession;
 use OCP\IRequest;
+use OCP\IConfig;
 use Psr\Log\LoggerInterface;
 
 class FileControllerTest extends TestCase
@@ -22,6 +23,7 @@ class FileControllerTest extends TestCase
     private \PHPUnit\Framework\MockObject\MockObject $rootFolder;
     private \PHPUnit\Framework\MockObject\MockObject $userSession;
     private \PHPUnit\Framework\MockObject\MockObject $logger;
+    private \PHPUnit\Framework\MockObject\MockObject $config;
     private \PHPUnit\Framework\MockObject\MockObject $user;
     private \PHPUnit\Framework\MockObject\MockObject $userFolder;
 
@@ -33,19 +35,30 @@ class FileControllerTest extends TestCase
         $this->rootFolder = $this->createMock(IRootFolder::class);
         $this->userSession = $this->createMock(IUserSession::class);
         $this->logger = $this->createMock(LoggerInterface::class);
+        $this->config = $this->createMock(IConfig::class);
         $this->user = $this->createMock(IUser::class);
         $this->userFolder = $this->createMock(Folder::class);
 
         $this->user->method('getUID')->willReturn('testuser');
         $this->userSession->method('getUser')->willReturn($this->user);
         $this->rootFolder->method('getUserFolder')->with('testuser')->willReturn($this->userFolder);
+        // getAppValue() ne retourne jamais null en production : le mock doit
+        // honorer la valeur par défaut, sinon strpos(null) casse le contrôleur.
+        $this->config->method('getAppValue')->willReturnCallback(
+            static function ($app, $key, $default = '') {
+                return $default;
+            }
+        );
+        // Dossier de configuration absent par défaut (les tests config attendent un 404)
+        $this->userFolder->method('get')->willThrowException(new \Exception('Dossier introuvable'));
 
         $this->controller = new FileController(
             'crm',
             $this->request,
             $this->rootFolder,
             $this->userSession,
-            $this->logger
+            $this->logger,
+            $this->config
         );
     }
 
@@ -203,6 +216,7 @@ class FileControllerTest extends TestCase
         
         $data = $result->getData();
         $this->assertArrayHasKey('error', $data);
-        $this->assertEquals('Dossier de configuration introuvable', $data['error']);
+        // Le message inclut le chemin introuvable (ex. 'apps/crm/config')
+        $this->assertStringContainsString('Dossier de configuration introuvable', $data['error']);
     }
 }

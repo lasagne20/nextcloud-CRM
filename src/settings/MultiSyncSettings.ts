@@ -13,10 +13,15 @@ export class MultiSyncSettingsManager {
     private users: string[] = [];
     private autoSaveTimeout: NodeJS.Timeout | null = null;
     private isAutoSaving = false;
+    private saveQueuedDuringSave = false;
+    private idCounter = 0;
+    /** Vrai si les configs serveur étaient illisibles : toute sauvegarde est bloquée */
+    private configsLoadFailed = false;
+    /** Valeur serveur de sync_calendar_array_properties, au cas où aucun champ
+     *  du DOM ne permet de l'éditer (ne doit jamais être écrasée par défaut) */
+    private calendarArrayPropertiesFallback: string | undefined;
 
     constructor() {
-        console.log('=== Initialisation MultiSyncSettingsManager ===');
-        
         // Attendre que le DOM soit prêt
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', () => this.initializeWithData());
@@ -26,53 +31,63 @@ export class MultiSyncSettingsManager {
     }
 
     private initializeWithData(): void {
-        console.log('=== Initialisation avec données ===');
-        
         // Récupérer les données depuis les attributs data-
         const crmElement = document.getElementById('crm-admin-settings');
-        
+
         if (!crmElement) {
             console.error('Élément crm-admin-settings non trouvé !');
             this.users = ['admin'];
             return;
         }
-        
-        try {
-            // Récupérer les utilisateurs depuis les data attributes
-            const usersData = crmElement.dataset.users;
-            const debugUsersData = crmElement.dataset.debugUsers;
-            
-            console.log('Data users brut:', usersData);
-            console.log('Data debug users brut:', debugUsersData);
-            
-            this.users = usersData ? JSON.parse(usersData) : [];
-            
-            console.log('Utilisateurs parsés:', this.users);
-            
-            // Récupérer les configs existantes
-            const contactConfigsData = crmElement.dataset.contactsConfigs;
-            const calendarConfigsData = crmElement.dataset.calendarConfigs;
-            
-            console.log('🔍 RAW contactConfigsData:', contactConfigsData);
-            console.log('🔍 RAW calendarConfigsData:', calendarConfigsData);
-            console.log('🔍 ALL dataset:', crmElement.dataset);
-            
-            this.contactConfigs = contactConfigsData ? JSON.parse(contactConfigsData) : [];
-            this.calendarConfigs = calendarConfigsData ? JSON.parse(calendarConfigsData) : [];
-            
-            console.log('✅ Configs contact parsed:', this.contactConfigs);
-            console.log('✅ Configs calendrier parsed:', this.calendarConfigs);
 
-        } catch (e) {
-            console.error('Erreur parsing données initiales:', e);
+        // Chaque attribut est parsé indépendamment : une donnée corrompue ne
+        // doit ni fausser les autres, ni permettre d'écraser le serveur.
+        this.users = this.parseJsonArray(crmElement.dataset.users);
+        if (this.users.length === 0) {
             this.users = ['admin'];
         }
-        
+
+        this.contactConfigs = this.parseJsonArray(crmElement.dataset.contactsConfigs);
+        this.calendarConfigs = this.parseJsonArray(crmElement.dataset.calendarConfigs);
+
+        this.calendarArrayPropertiesFallback = crmElement.dataset.calendarArrayProperties;
+
+        if (this.configsLoadFailed) {
+            // Sauvegarder maintenant reviendrait à envoyer des configs vides et
+            // à détruire celles du serveur : on bloque et on prévient.
+            console.error('Configs existantes illisibles : sauvegarde désactivée.');
+            const statusSpan = document.getElementById('crm-sync-save-status');
+            if (statusSpan) {
+                this.showStatus('❌ Configurations existantes illisibles — sauvegarde désactivée, rechargez la page', 'error', statusSpan);
+            }
+            const saveBtn = document.getElementById('crm-save-sync-settings') as HTMLButtonElement | null;
+            if (saveBtn) {
+                saveBtn.disabled = true;
+            }
+        }
+
         // Initialiser l'interface
         this.initializeInterface();
         this.setupAutoSave();
     }
-    
+
+    private parseJsonArray(raw: string | undefined): any[] {
+        if (!raw) {
+            return [];
+        }
+        try {
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed)) {
+                throw new Error('Attendu : un tableau JSON');
+            }
+            return parsed;
+        } catch (e) {
+            console.error('Erreur parsing données initiales:', e);
+            this.configsLoadFailed = true;
+            return [];
+        }
+    }
+
     private initializeInterface(): void {
         this.renderContactConfigs();
         this.renderCalendarConfigs();
@@ -83,20 +98,21 @@ export class MultiSyncSettingsManager {
         // Boutons d'ajout de configuration
         document.getElementById('add-contact-config')?.addEventListener('click', () => this.addContactConfig());
         document.getElementById('add-calendar-config')?.addEventListener('click', () => this.addCalendarConfig());
-        
+
         // Bouton de sauvegarde manuel
         document.getElementById('crm-save-sync-settings')?.addEventListener('click', () => this.saveSyncSettings());
     }
-    
+
     private setupAutoSave(): void {
+        // IDs réels du template admin-settings-multi.php (pluriel : sync_contacts_*)
         const globalFields = [
-            'sync_contact_global_enabled',
-            'sync_contact_global_source', 
-            'sync_contact_global_mapping',
-            'sync_contact_global_filter',
+            'sync_contacts_global_enabled',
+            'sync_contacts_global_class',
+            'sync_contacts_global_mapping',
+            'sync_contacts_global_filter',
             'sync_calendar_global_enabled',
-            'sync_calendar_global_source',
-            'sync_calendar_global_mapping', 
+            'sync_calendar_global_class',
+            'sync_calendar_global_mapping',
             'sync_calendar_global_filter'
         ];
 
@@ -108,39 +124,45 @@ export class MultiSyncSettingsManager {
             }
         });
     }
-    
+
     private autoSaveAfterDelay(): void {
         if (this.autoSaveTimeout) {
             clearTimeout(this.autoSaveTimeout);
         }
-        
+
         this.autoSaveTimeout = setTimeout(() => {
             this.saveSyncSettings(true);
         }, 1000);
     }
 
+    /** IDs uniques même en cas de double-clic dans la même milliseconde */
+    private generateId(prefix: string): string {
+        this.idCounter += 1;
+        return `${prefix}_${Date.now()}_${this.idCounter}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
     private addContactConfig(): void {
         const newConfig: SyncConfig = {
-            id: 'contact_' + Date.now(),
+            id: this.generateId('contact'),
             enabled: true,
             user_id: this.users[0] || 'admin',
             addressbook: 'contacts',
             metadata_filter: {}
         };
-        
+
         this.contactConfigs.push(newConfig);
         this.renderContactConfigs();
     }
 
     private addCalendarConfig(): void {
         const newConfig: SyncConfig = {
-            id: 'calendar_' + Date.now(),
+            id: this.generateId('calendar'),
             enabled: true,
             user_id: this.users[0] || 'admin',
             calendar: 'personal',
             metadata_filter: {}
         };
-        
+
         this.calendarConfigs.push(newConfig);
         this.renderCalendarConfigs();
     }
@@ -169,57 +191,99 @@ export class MultiSyncSettingsManager {
         });
     }
 
+    private createFieldGroup(labelText: string): HTMLElement {
+        const group = document.createElement('div');
+        group.className = 'field-group';
+        const label = document.createElement('label');
+        label.textContent = labelText;
+        group.appendChild(label);
+        return group;
+    }
+
+    /**
+     * Construit l'UI d'une config via les API DOM (pas de innerHTML avec
+     * interpolation) : les valeurs ne peuvent pas casser les attributs ni
+     * injecter de HTML, et les callbacks sont attachés par addEventListener,
+     * compatible avec la CSP de Nextcloud (pas de handlers inline).
+     */
     private createConfigElement(config: SyncConfig, index: number, type: 'contact' | 'calendar'): HTMLElement {
         const div = document.createElement('div');
         div.className = 'config-item';
-        
-        // Options utilisateur
-        let userOptions = this.users.length > 0 
-            ? this.users.map(user => `<option value="${user}" ${config.user_id === user ? 'selected' : ''}>${user}</option>`).join('')
-            : `<option value="admin">admin</option>`;
-        
-        const targetField = type === 'contact' ? 'addressbook' : 'calendar';
-        const targetValue = type === 'contact' ? (config.addressbook || 'contacts') : (config.calendar || 'personal');
-        
-        div.innerHTML = `
-            <div class="config-header">
-                <label>
-                    <input type="checkbox" ${config.enabled ? 'checked' : ''} 
-                           onchange="window.multiSyncApp.updateConfigEnabled('${config.id}', '${type}', this.checked)">
-                    Configuration ${type} #${index + 1}
-                </label>
-                <button type="button" onclick="window.multiSyncApp.removeConfig('${config.id}', '${type}')" 
-                        class="icon-delete">Supprimer</button>
-            </div>
-            <div class="config-fields">
-                <div class="field-group">
-                    <label>Utilisateur :</label>
-                    <select onchange="window.multiSyncApp.updateConfigUser('${config.id}', '${type}', this.value)">
-                        ${userOptions}
-                    </select>
-                </div>
-                <div class="field-group">
-                    <label>${type === 'contact' ? 'Carnet d\'adresses' : 'Calendrier'} :</label>
-                    <input type="text" value="${targetValue}" 
-                           onchange="window.multiSyncApp.updateConfigTarget('${config.id}', '${type}', this.value)">
-                </div>
-                <div class="field-group">
-                    <label>Filtre métadonnées (JSON) :</label>
-                    <textarea onchange="window.multiSyncApp.updateConfigFilter('${config.id}', '${type}', this.value)" 
-                              placeholder='{"champ": "valeur"}'>${JSON.stringify(config.metadata_filter, null, 2)}</textarea>
-                </div>
-            </div>
-        `;
+
+        // En-tête : case activé + bouton supprimer
+        const header = document.createElement('div');
+        header.className = 'config-header';
+
+        const headerLabel = document.createElement('label');
+
+        const enabledCheckbox = document.createElement('input');
+        enabledCheckbox.type = 'checkbox';
+        enabledCheckbox.checked = config.enabled;
+        enabledCheckbox.addEventListener('change', () => {
+            this.updateConfigEnabled(config.id, type, enabledCheckbox.checked);
+        });
+        headerLabel.appendChild(enabledCheckbox);
+        headerLabel.appendChild(document.createTextNode(`Configuration ${type} #${index + 1}`));
+
+        const deleteButton = document.createElement('button');
+        deleteButton.type = 'button';
+        deleteButton.className = 'icon-delete';
+        deleteButton.textContent = 'Supprimer';
+        deleteButton.addEventListener('click', () => this.removeConfig(config.id, type));
+
+        header.appendChild(headerLabel);
+        header.appendChild(deleteButton);
+
+        // Champs
+        const fields = document.createElement('div');
+        fields.className = 'config-fields';
+
+        const userGroup = this.createFieldGroup('Utilisateur :');
+        const userSelect = document.createElement('select');
+        const userChoices = this.users.length > 0 ? this.users : ['admin'];
+        userChoices.forEach(user => {
+            const option = document.createElement('option');
+            option.value = user;
+            option.textContent = user;
+            option.selected = user === config.user_id;
+            userSelect.appendChild(option);
+        });
+        userSelect.addEventListener('change', () => this.updateConfigUser(config.id, type, userSelect.value));
+        userGroup.appendChild(userSelect);
+
+        const targetGroup = this.createFieldGroup(type === 'contact' ? 'Carnet d\'adresses :' : 'Calendrier :');
+        const targetInput = document.createElement('input');
+        targetInput.type = 'text';
+        targetInput.value = type === 'contact' ? (config.addressbook || 'contacts') : (config.calendar || 'personal');
+        targetInput.addEventListener('change', () => this.updateConfigTarget(config.id, type, targetInput.value));
+        targetGroup.appendChild(targetInput);
+
+        const filterGroup = this.createFieldGroup('Filtre métadonnées (JSON) :');
+        const filterTextarea = document.createElement('textarea');
+        filterTextarea.placeholder = '{"champ": "valeur"}';
+        filterTextarea.value = JSON.stringify(config.metadata_filter, null, 2);
+        filterTextarea.addEventListener('change', () => this.updateConfigFilter(config.id, type, filterTextarea.value));
+        filterGroup.appendChild(filterTextarea);
+
+        fields.appendChild(userGroup);
+        fields.appendChild(targetGroup);
+        fields.appendChild(filterGroup);
+
+        div.appendChild(header);
+        div.appendChild(fields);
         return div;
     }
 
     // Méthodes publiques pour les callbacks
     removeConfig(id: string, type: 'contact' | 'calendar'): void {
+        const configs = type === 'contact' ? this.contactConfigs : this.calendarConfigs;
+        const index = configs.findIndex(c => c.id === id);
+        if (index === -1) return;
+
+        configs.splice(index, 1);
         if (type === 'contact') {
-            this.contactConfigs = this.contactConfigs.filter(c => c.id !== id);
             this.renderContactConfigs();
         } else {
-            this.calendarConfigs = this.calendarConfigs.filter(c => c.id !== id);
             this.renderCalendarConfigs();
         }
         this.autoSaveAfterDelay();
@@ -257,24 +321,66 @@ export class MultiSyncSettingsManager {
     }
 
     updateConfigFilter(id: string, type: 'contact' | 'calendar', filterJson: string): void {
+        const configs = type === 'contact' ? this.contactConfigs : this.calendarConfigs;
+        const config = configs.find(c => c.id === id);
+        if (!config) return;
+
+        let filter: unknown;
         try {
-            const filter = JSON.parse(filterJson || '{}');
-            const configs = type === 'contact' ? this.contactConfigs : this.calendarConfigs;
-            const config = configs.find(c => c.id === id);
-            if (config) {
-                config.metadata_filter = filter;
-                this.autoSaveAfterDelay();
-            }
+            filter = JSON.parse(filterJson || '{}');
         } catch (e) {
             console.error('Erreur parsing filter:', e);
+            this.showFeedback('❌ JSON du filtre invalide — valeur précédente conservée', 'error');
+            return;
+        }
+
+        // Un JSON valide mais non-objet ([1,2], null, 42...) n'est pas un
+        // Record<string, string> : le backend attend un objet.
+        if (typeof filter !== 'object' || filter === null || Array.isArray(filter)) {
+            this.showFeedback('❌ Le filtre doit être un objet JSON — valeur précédente conservée', 'error');
+            return;
+        }
+
+        config.metadata_filter = filter as Record<string, string>;
+        this.autoSaveAfterDelay();
+    }
+
+    private showFeedback(message: string, type: 'success' | 'error' | 'info'): void {
+        const statusSpan = document.getElementById('crm-sync-save-status');
+        if (statusSpan) {
+            this.showStatus(message, type, statusSpan);
         }
     }
 
     private async saveSyncSettings(isAutoSave: boolean = false): Promise<void> {
+        // Données initiales illisibles : persister maintenant détruirait les
+        // configs du serveur (elles seraient écrasées par l'état vide).
+        if (this.configsLoadFailed) {
+            return;
+        }
+
+        // Une seule requête à la fois : les réponses qui se croisent rendraient
+        // la dernière version arrivée au serveur imprévisible. On met en file
+        // d'attente une re-sauvegarde après la requête en vol.
+        if (this.isAutoSaving) {
+            this.saveQueuedDuringSave = true;
+            if (!isAutoSave) {
+                this.showFeedback('⏳ Une sauvegarde est déjà en cours — la vôtre suit immédiatement', 'info');
+            }
+            return;
+        }
+
+        // Le contenu d'un autosave en attente serait périmé : on l'annule.
+        if (this.autoSaveTimeout) {
+            clearTimeout(this.autoSaveTimeout);
+            this.autoSaveTimeout = null;
+        }
+
+        const saveBtn = document.getElementById('crm-save-sync-settings') as HTMLButtonElement | null;
+        const statusSpan = document.getElementById('crm-sync-save-status') as HTMLSpanElement | null;
+
+        this.isAutoSaving = true;
         try {
-            const saveBtn = document.getElementById('crm-save-sync-settings') as HTMLButtonElement;
-            const statusSpan = document.getElementById('crm-sync-save-status') as HTMLSpanElement;
-            
             if (!isAutoSave && saveBtn) {
                 saveBtn.disabled = true;
                 saveBtn.textContent = '⏳ Enregistrement...';
@@ -283,24 +389,33 @@ export class MultiSyncSettingsManager {
             }
 
             // Récupérer toutes les valeurs des champs globaux
-            const globalSettings = {
+            const globalSettings: Record<string, string | boolean> = {
                 sync_contacts_global_enabled: (document.getElementById('sync_contacts_global_enabled') as HTMLInputElement)?.checked || false,
                 sync_contacts_global_class: (document.getElementById('sync_contacts_global_class') as HTMLInputElement)?.value || 'Personne',
                 sync_contacts_global_mapping: (document.getElementById('sync_contacts_global_mapping') as HTMLTextAreaElement)?.value || '{}',
                 sync_contacts_global_filter: (document.getElementById('sync_contacts_global_filter') as HTMLTextAreaElement)?.value || '{}',
-                
+
                 sync_calendar_global_enabled: (document.getElementById('sync_calendar_global_enabled') as HTMLInputElement)?.checked || false,
                 sync_calendar_global_class: (document.getElementById('sync_calendar_global_class') as HTMLInputElement)?.value || 'Action',
                 sync_calendar_global_mapping: (document.getElementById('sync_calendar_global_mapping') as HTMLTextAreaElement)?.value || '{}',
-                sync_calendar_array_properties: (document.getElementById('crm-sync-calendar-array-properties') as HTMLTextAreaElement)?.value || '{}',
                 sync_calendar_global_filter: (document.getElementById('sync_calendar_global_filter') as HTMLTextAreaElement)?.value || '{}',
-                
+
                 sync_contacts_configs: JSON.stringify(this.contactConfigs),
                 sync_calendar_configs: JSON.stringify(this.calendarConfigs)
             };
 
+            // sync_calendar_array_properties : si aucun champ du DOM ne permet
+            // de l'éditer, on renvoie la valeur serveur telle quelle (ou on
+            // l'omet : le backend ne doit jamais l'écraser par défaut).
+            const arrayPropertiesField = document.getElementById('crm-sync-calendar-array-properties') as HTMLTextAreaElement | null;
+            const arrayPropertiesRaw = arrayPropertiesField?.value ?? this.calendarArrayPropertiesFallback;
+            if (arrayPropertiesRaw !== undefined) {
+                globalSettings.sync_calendar_array_properties = arrayPropertiesRaw;
+            }
+
             // Requête vers l'API
-            const response = await fetch('/apps/crm/settings/sync', {
+            const url = (window as any).OC.generateUrl('/apps/crm/settings/sync');
+            const response = await fetch(url, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -310,7 +425,7 @@ export class MultiSyncSettingsManager {
             });
 
             if (response.ok) {
-                const result = await response.json();
+                await response.json();
                 if (statusSpan) {
                     const message = isAutoSave ? '✅ Sauvé automatiquement' : '✅ Configuration sauvegardée !';
                     this.showStatus(message, 'success', statusSpan);
@@ -321,35 +436,37 @@ export class MultiSyncSettingsManager {
 
         } catch (error) {
             console.error('Erreur sauvegarde:', error);
-            const statusSpan = document.getElementById('crm-sync-save-status') as HTMLSpanElement;
+            const statusSpan = document.getElementById('crm-sync-save-status') as HTMLSpanElement | null;
             if (statusSpan) {
                 this.showStatus('❌ Erreur lors de la sauvegarde', 'error', statusSpan);
             }
         } finally {
-            const saveBtn = document.getElementById('crm-save-sync-settings') as HTMLButtonElement;
+            this.isAutoSaving = false;
             if (!isAutoSave && saveBtn) {
                 saveBtn.disabled = false;
                 saveBtn.textContent = '💾 Sauvegarder';
+            }
+            if (this.saveQueuedDuringSave) {
+                this.saveQueuedDuringSave = false;
+                void this.saveSyncSettings(true);
             }
         }
     }
 
     private showStatus(message: string, type: 'success' | 'error' | 'info', statusElement: HTMLElement): void {
         statusElement.textContent = message;
-        statusElement.className = type;
-        
+        // Préserve les classes CSS existantes du span (ex. 'save-status')
+        statusElement.classList.remove('success', 'error', 'info');
+        statusElement.classList.add(type);
+
         setTimeout(() => {
             if (type === 'success' || type === 'info') {
                 statusElement.textContent = '';
-                statusElement.className = '';
+                statusElement.classList.remove(type);
             }
         }, type === 'info' ? 3000 : 5000);
     }
 }
 
-// Rendre accessible globalement
+// Rendre accessible globalement (rétrocompatibilité ; la classe n'en dépend plus)
 (window as any).multiSyncApp = new MultiSyncSettingsManager();
-
-document.addEventListener('DOMContentLoaded', () => {
-    console.log("✅ Multi-sync admin.ts chargé");
-});

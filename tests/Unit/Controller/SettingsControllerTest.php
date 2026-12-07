@@ -167,15 +167,126 @@ class SettingsControllerTest extends TestCase
 
     public function testListMdFiles(): void
     {
-        // This test would require mocking the filesystem
-        // For now, we test that the method returns a DataResponse
-        $result = $this->controller->listMdFiles();
+        // listMdFiles() dépend de \OC::$SERVERROOT (classe du serveur Nextcloud,
+        // absente en test unitaire) : à tester en intégration, dans un serveur.
+        $this->markTestSkipped('listMdFiles requiert un serveur Nextcloud (OC::$SERVERROOT)');
+    }
+
+    public function testSaveSyncSettingsReadsJsonBodyAndPersistsConfigKeys(): void
+    {
+        $contactsConfigs = '[{"id":"contact_1","enabled":true,"user_id":"bob"}]';
+        $calendarConfigs = '[{"id":"calendar_1","enabled":false,"user_id":"bob"}]';
+        $arrayProperties = '{"Événements":{"class":"Action","items":"events"}}';
+
+        $body = json_encode([
+            'sync_contacts_global_enabled' => true,
+            'sync_contacts_global_class' => 'Personne',
+            'sync_contacts_global_mapping' => '{"email":"EMAIL"}',
+            'sync_contacts_global_filter' => '{}',
+            'sync_contacts_configs' => $contactsConfigs,
+            'sync_calendar_global_enabled' => false,
+            'sync_calendar_global_class' => 'Action',
+            'sync_calendar_global_mapping' => '{}',
+            'sync_calendar_array_properties' => $arrayProperties,
+            'sync_calendar_global_filter' => '{}',
+            'sync_calendar_configs' => $calendarConfigs,
+        ], JSON_UNESCAPED_UNICODE);
+
+        $this->request->method('getParams')->willReturn([]);
+        $controller = $this->makeControllerWithJsonBody($body);
+
+        $persisted = [];
+        $this->config->method('setAppValue')
+            ->willReturnCallback(function (string $app, string $key, string $value) use (&$persisted) {
+                $this->assertEquals('crm', $app);
+                $persisted[$key] = $value;
+            });
+
+        $result = $controller->saveSyncSettings();
 
         $this->assertInstanceOf(DataResponse::class, $result);
         $this->assertEquals(200, $result->getStatus());
-        
-        $data = $result->getData();
-        $this->assertIsArray($data);
-        // The array will likely be empty since the path doesn't exist in test environment
+
+        // Réglages globaux persistés
+        $this->assertSame('1', $persisted['sync_contacts_global_enabled']);
+        $this->assertSame('Personne', $persisted['sync_contacts_global_class']);
+        $this->assertSame('0', $persisted['sync_calendar_global_enabled']);
+        // Configs persistées telles quelles
+        $this->assertSame($contactsConfigs, $persisted['sync_contacts_configs']);
+        $this->assertSame($calendarConfigs, $persisted['sync_calendar_configs']);
+        $this->assertSame($arrayProperties, $persisted['sync_calendar_array_properties']);
+    }
+
+    public function testSaveSyncSettingsDoesNotOverwriteMissingConfigKeys(): void
+    {
+        // Un client qui n'envoie pas les clés de configs (champ absent du DOM,
+        // données initiales illisibles) ne doit PAS écraser les valeurs serveur
+        // avec les valeurs par défaut ('[]' / '{}').
+        $body = json_encode([
+            'sync_contacts_global_enabled' => true,
+            'sync_contacts_global_class' => 'Personne',
+            'sync_contacts_global_mapping' => '{}',
+            'sync_contacts_global_filter' => '{}',
+            'sync_calendar_global_enabled' => false,
+            'sync_calendar_global_class' => 'Action',
+            'sync_calendar_global_mapping' => '{}',
+            'sync_calendar_global_filter' => '{}',
+        ]);
+
+        $this->request->method('getParams')->willReturn([]);
+        $controller = $this->makeControllerWithJsonBody($body);
+
+        $persisted = [];
+        $this->config->method('setAppValue')
+            ->willReturnCallback(function (string $app, string $key, string $value) use (&$persisted) {
+                $persisted[$key] = $value;
+            });
+
+        $result = $controller->saveSyncSettings();
+
+        $this->assertInstanceOf(DataResponse::class, $result);
+        $this->assertEquals(200, $result->getStatus());
+
+        $this->assertArrayNotHasKey('sync_contacts_configs', $persisted);
+        $this->assertArrayNotHasKey('sync_calendar_configs', $persisted);
+        $this->assertArrayNotHasKey('sync_calendar_array_properties', $persisted);
+    }
+
+    public function testSaveSyncSettingsFallsBackToFormParams(): void
+    {
+        // Body illisible → fallback sur les paramètres POST classiques
+        $this->request->method('getParams')->willReturn([
+            'sync_contacts_global_enabled' => '1',
+            'sync_contacts_global_class' => 'Personne',
+            'sync_contacts_configs' => '["cfg"]',
+        ]);
+        $controller = $this->makeControllerWithJsonBody('pas du json');
+
+        $persisted = [];
+        $this->config->method('setAppValue')
+            ->willReturnCallback(function (string $app, string $key, string $value) use (&$persisted) {
+                $persisted[$key] = $value;
+            });
+
+        $result = $controller->saveSyncSettings();
+
+        $this->assertInstanceOf(DataResponse::class, $result);
+        $this->assertEquals(200, $result->getStatus());
+        $this->assertSame('1', $persisted['sync_contacts_global_enabled']);
+        $this->assertSame('["cfg"]', $persisted['sync_contacts_configs']);
+    }
+
+    /**
+     * Contrôleur avec un body JSON injecté, car OCP\IRequest n'expose pas
+     * getContent() (méthode de l'implémentation concrète du serveur).
+     */
+    private function makeControllerWithJsonBody(?string $jsonBody): SettingsController
+    {
+        $controller = $this->getMockBuilder(SettingsController::class)
+            ->setConstructorArgs(['crm', $this->request, $this->config])
+            ->onlyMethods(['getJsonBody'])
+            ->getMock();
+        $controller->method('getJsonBody')->willReturn($jsonBody);
+        return $controller;
     }
 }

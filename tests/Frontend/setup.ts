@@ -12,7 +12,7 @@ declare global {
 
 // Mock Nextcloud globals
 (global as any).OC = {
-  generateUrl: (url: string) => `/apps/crm${url}`,
+  generateUrl: (url: string) => url,
   requestToken: 'test-token',
   webroot: '',
   appswebroots: {

@@ -9,6 +9,11 @@
       "download": "https://github.com/lasagne20/nextcloud-CRM/releases/download/v0.1.6/crm-0.1.6.tar.gz",
       "signature": "eFA7SI3MNFYGodaCoQmJ0fukkmV7xedvo+07zBWyeizkliAkSvtGt+JtKfRhZoic\r\nvpFM9+F17lAEJncPIruR+kpgLdANLwC2FXnlYLDpNjm+9GdYcdOcFagONCqRD5Pq\r\nBLtTxeEY/6LMBosGY4QwjVkTfIlF++IKvbkVKj60pCNJ0RBC98S9Var0vI8Rlh5I\r\nwKawaiA6ns0GnXEubsxwZ1LxDlgiaH7QPuAFFgbHzObQEavxyD9sWKiRipHkc4kk\r\nMf80O9BbGSmsl3bw+RxsWE2WGdzgc0xR+8vZxAMbhXyUIpS05bMXF3CcvYGsJUCa\r\n5rtXotZAydvOzCYyleTauBM/kFfhvg5si5AXm3KT7vKUu6gb48M2hN+Z9xjFB96d\r\nukgPEpLXNjhrJS7GV0HfG1LEqO4dZHMgTRVzaGtI6ltaYYp/YnRG7OmT7pmLWsel\r\nOEqmzfmrI8gbAxN87v4wa3tREZMHqEDhM9F4EgSozzEJRRwV8s0Q+OoHs3oPNVVq\r\nhJ6apbEM8IaUJqFV5BUpInS0i88OGpdlteIxjFZF5jmDBlRaUHOV8heGN5oTFGeq\r\nSXUKtkyQG1mDDx51chBXaXQaWw0nsyty5uBXY/8vl8gSQcAhMqJkk/Vd+jrgFb3t\r\n/MVxnXvE6sCTXrWXx9eIix1KIt+33gy3WSBrmkq8sus=",
       "changelog": "https://github.com/lasagne20/nextcloud-CRM/blob/v0.1.6/CHANGELOG.md"
+    },
+    "0.1.7": {
+      "download": "https://github.com/lasagne20/nextcloud-CRM/releases/download/v0.1.7/crm-0.1.7.tar.gz",
+      "signature": "Wu0AztOaJhphMJ7OrJGg1+U8DQITPQW5GWWh9oW1pSk6KF4rF4w/+3XChWfR5hBc\n3lZp/tu9zqLW1vB4i55l73Y+/8aoIAikKUlgSmsIgDIArRceeOxI5PLiXWakI7hK\ngEoNmBf+isvSuDnyicFwIMhjRu7109rB6IZBCXjzttNmdEaNW7+0ZcgPQHO9VOKI\n8ETHY2fB01gLEQzZShB9Bnb8OxqUhW6VOuhI3lJcMI4GNWJKB6qgRth8pisiWubU\nV5H3G+L4g5Y9ej2D2KVdmyaXeOw/OI4YoR349e8niBFppMFA6UJFDJ4m5/fWIZQF\nCy/Cwrot/6tGMJToX1JWgcavLkcpIVeFJA/CC8WedYsvcg5pHSz484JmND5uNHFc\nvkiBR5jva83c55xFbSriMexmsW15EH9NT6NJ9FFU84Ylx/GtXSsG1Cq3+k7iWnLw\nfEYvBpPu47iJoqE2JXeyU+ZtCX1+1RBPiSHmXwEriKRH4E8IXZXO4d/jZ9DPvQoD\n7w0rqxvlf9KOagFMHv5A3JjJRK4zeXeW6jLeR28cY5DqvQJX2JyPYGPYxzfTj052\nUuF6G5wKb+DPXbQJOE+Wi+OX/zHYhIATFvd7L7l8+ofUJ7fUjOmuOtxjiF8M3HWs\n10kNrcPSMffZuJlp4BWIxCY9axRU9KvYkczUXrfNZZI=",
+      "changelog": "https://github.com/lasagne20/nextcloud-CRM/blob/v0.1.7/CHANGELOG.md"
     }
   }
 }

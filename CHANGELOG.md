@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+### Changed
+
+### Fixed
+
+## [0.1.7] - 2026-12-27
+
+### Added
 - Admin settings: **Import / Export** buttons for the app configuration.
   - `GET /apps/crm/settings/export` returns a JSON file
     (`crm-config-<date>.json`) with every user-configurable key (sync
